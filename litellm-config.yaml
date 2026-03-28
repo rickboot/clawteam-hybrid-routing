@@ -12,12 +12,13 @@ model_list:
   # Catch-all: anything Claude Code sends as model name routes to 7b by default
   - model_name: "*"
     litellm_params:
-      model: ollama/qwen2.5:7b
+      model: ollama/qwen2.5:14b
       api_base: http://localhost:11434
 
 litellm_settings:
   drop_params: true          # drop unsupported params (e.g. top_k) silently
   set_verbose: false
+  disable_spend_logs: true   # no DB required for spend tracking
 
-general_settings:
-  master_key: ollama          # any non-empty string; Claude Code sends this as ANTHROPIC_AUTH_TOKEN
+general_settings: {}
+  # master_key intentionally omitted — no DB required, all local requests pass through
