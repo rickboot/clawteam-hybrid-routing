@@ -34,9 +34,23 @@ from typing import Any
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-BASE_URL  = os.environ.get("CLAWRUNNER_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+def _load_agent_model_config() -> dict:
+    """Read agent-models.json from the same directory as this script, if present."""
+    cfg_path = os.path.join(os.path.dirname(__file__), "agent-models.json")
+    try:
+        with open(cfg_path) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+_agent_cfg = _load_agent_model_config().get(
+    os.environ.get("CLAWTEAM_AGENT_NAME", ""), {}
+)
+
+BASE_URL  = _agent_cfg.get("base_url") or os.environ.get("CLAWRUNNER_BASE_URL", "https://api.openai.com/v1")
+BASE_URL  = BASE_URL.rstrip("/")
+MODEL     = _agent_cfg.get("model") or os.environ.get("CLAWRUNNER_MODEL", "gpt-4o-mini")
 API_KEY   = os.environ.get("OPENAI_API_KEY", "")
-MODEL     = os.environ.get("CLAWRUNNER_MODEL", "gpt-4o-mini")
 MAX_TURNS = int(os.environ.get("CLAWRUNNER_TURNS", "20"))
 VERBOSE   = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
 
