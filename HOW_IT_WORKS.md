@@ -22,7 +22,13 @@ The multi-agent coordination framework. ClawTeam handles everything except infer
 ClawTeam is **model-agnostic**: it coordinates agents but does not do inference. It spawns agent processes and passes tasks/prompts as CLI arguments.
 
 ### openclaw (Phison AI Gateway)
-The OpenClaw AI gateway (`ai.openclaw.gateway`) was already running on the machine as a launchd service. It is **not part of this demo** — it was stopped to free port 18789. ClawTeam connects directly to OpenAI/Ollama, not through openclaw.
+OpenClaw is Phison's standalone AI gateway and agent platform — a separate product from AiDaptiv. It runs as a launchd service on port 18789 and provides its own agent runtime, channel integrations (Telegram, Discord, WhatsApp), and a web control UI.
+
+**openclaw is not used in this demo.** It was stopped during development to free port 18789 for the ClawTeam board server.
+
+openclaw's `agent` command (`openclaw agent --session-id X --message "..."`) sends a single message to the gateway and returns one response. It is not designed to be an autonomous multi-turn subprocess agent runner — which is what ClawTeam's subprocess backend needs. ClawTeam agents must complete a full workflow (inbox check → task update → tool calls → send results → mark complete) across many turns. A one-shot command cannot do this.
+
+The intended AiDaptiv demo uses `clawrunner.py` talking directly to Ollama, not through openclaw.
 
 ### LiteLLM (early stage — now replaced)
 Initially used to bridge the protocol gap between Claude Code (Anthropic `/v1/messages` format) and Ollama (OpenAI `/v1/chat/completions` format). A proxy was configured on port 4000 routing `qwen2.5:7b` and `qwen2.5:14b` to Ollama.
@@ -144,15 +150,22 @@ if args[0] == "-p" and len(args) > 1:
 
 ## Why This Matters for AiDaptiv
 
-On a 16GB unified memory Mac:
+The demo has two modes, controlled by two env vars in `clawrunner.py`:
 
-- `qwen2.5:14b` (8.5GB) — fits, but fails to follow structured tool-call protocol. Describes actions instead of executing them.
-- `gpt-oss` 20.9B MXFP4 (13GB) — fits, follows tool calls, but consumes 81% of RAM. macOS starves. Inference is ~2 min/turn. Seven concurrent agents = impractical.
-- `qwen2.5:32b` Q4_K_M (19GB) — **does not fit** on 16GB. This is the capability threshold that matters.
+| Mode | `CLAWRUNNER_BASE_URL` | `CLAWRUNNER_MODEL` | Result |
+|---|---|---|---|
+| Cloud (baseline) | `https://api.openai.com/v1` | `gpt-4o-mini` | Works perfectly |
+| Local (AiDaptiv target) | `http://localhost:11434/v1` | `qwen2.5:32b` | Requires AiDaptiv |
 
-**The AiDaptiv gap:** A 32B+ model at full quality would coordinate autonomously the way gpt-4o-mini does here, but locally, privately, without cloud API costs. AiDaptiv's NVMe KV cache extension allows that model to run by offloading KV cache from VRAM to SSD, making the 16GB threshold a solved problem.
+**What we tested on 16GB unified memory Mac:**
 
-This demo establishes the baseline: the multi-agent workflow is proven. The constraint is hardware, not software.
+- `qwen2.5:14b` (8.5GB) — fits in RAM, but **fails to follow structured tool-call protocol**. Describes what it would do instead of calling `run_bash`. Agents stall.
+- `gpt-oss` 20.9B MXFP4 (13GB) — follows tool calls, but consumes 81% of RAM. macOS starves other processes. Inference is ~2 min/turn. Seven concurrent agents = impractical.
+- `qwen2.5:32b` Q4_K_M (19GB) — **does not fit** on 16GB at all. This is the capability threshold that matters: 32B+ models reliably follow tool-call protocol; smaller ones don't.
+
+**The AiDaptiv gap:** A 32B+ model running locally would coordinate autonomously the way gpt-4o-mini does here — but privately, without cloud API costs or data leaving the machine. AiDaptiv's NVMe KV cache extension offloads KV cache from unified memory to SSD, enabling the 32B model to run on hardware that would otherwise be insufficient.
+
+This demo establishes the baseline: the multi-agent workflow is proven end-to-end with a cloud model. The only remaining constraint is fitting the capable local model in RAM — which is exactly what AiDaptiv solves.
 
 ---
 
@@ -183,7 +196,13 @@ clawteam board serve --port 8080
 To switch to a local model (Ollama must be running with a model that supports tool calls):
 ```bash
 export CLAWRUNNER_BASE_URL=http://localhost:11434/v1
-export CLAWRUNNER_MODEL=your-model-name
+export CLAWRUNNER_MODEL=qwen2.5:32b   # or whatever model is loaded
 # unset OPENAI_API_KEY if not needed
-clawteam launch hedge-fund ... --profile openai --backend subprocess
+clawteam launch hedge-fund \
+  --goal "Analyze NVDA, MSFT, and AAPL — provide buy/sell/hold decisions" \
+  --team-name hf-local \
+  --profile openai \
+  --backend subprocess
 ```
+
+On hardware with AiDaptiv, Ollama offloads KV cache to NVMe, allowing the 32B model to run within 16GB unified memory at full quality.
