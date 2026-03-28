@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """
-clawrunner — ClawTeam-compatible agent runner for local Ollama models.
+clawrunner — ClawTeam-compatible agent runner for OpenAI or local Ollama models.
 
-Replaces `claude` CLI as the agent runner in ClawTeam. Speaks OpenAI protocol
-directly to Ollama, executes bash tool calls autonomously, and maintains a
-multi-turn conversation loop until the agent signals it is done.
+Replaces `claude` CLI as the agent runner in ClawTeam. Speaks OpenAI protocol,
+executes bash tool calls autonomously, and maintains a multi-turn conversation
+loop until the agent signals it is done.
 
 Usage (ClawTeam spawns this):
     clawrunner "Your task prompt here"
 
-Environment variables (set by ClawTeam or env.sh):
-    OLLAMA_BASE_URL     Ollama endpoint (default: http://localhost:11434)
-    CLAWRUNNER_MODEL    Model to use (default: gpt-oss)
+Environment variables:
+    OPENAI_API_KEY      Required for OpenAI backend
+    CLAWRUNNER_BASE_URL API base URL (default: https://api.openai.com/v1)
+                        For Ollama: http://localhost:11434/v1
+    CLAWRUNNER_MODEL    Model to use (default: gpt-4o-mini)
     CLAWRUNNER_TURNS    Max conversation turns (default: 20)
     CLAWRUNNER_VERBOSE  Set to 1 for debug output
 
@@ -32,10 +34,11 @@ from typing import Any
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-MODEL           = os.environ.get("CLAWRUNNER_MODEL", "gpt-oss")
-MAX_TURNS       = int(os.environ.get("CLAWRUNNER_TURNS", "20"))
-VERBOSE         = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
+BASE_URL  = os.environ.get("CLAWRUNNER_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+API_KEY   = os.environ.get("OPENAI_API_KEY", "")
+MODEL     = os.environ.get("CLAWRUNNER_MODEL", "gpt-4o-mini")
+MAX_TURNS = int(os.environ.get("CLAWRUNNER_TURNS", "20"))
+VERBOSE   = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
 
 # ── System prompt ─────────────────────────────────────────────────────────────
 
@@ -119,25 +122,33 @@ def run_bash(command: str) -> str:
         return f"ERROR: {e}"
 
 
-def ollama_chat(messages: list[dict]) -> dict[str, Any]:
-    """Send a chat request to Ollama and return the response message."""
+def openai_chat(messages: list[dict]) -> dict[str, Any]:
+    """Send a chat request via OpenAI protocol and return a normalized message dict."""
     payload = {
         "model": MODEL,
         "messages": messages,
         "tools": TOOLS,
-        "stream": False,
     }
+    headers = {"Content-Type": "application/json"}
+    if API_KEY:
+        headers["Authorization"] = f"Bearer {API_KEY}"
+
     req = urllib.request.Request(
-        f"{OLLAMA_BASE_URL}/api/chat",
+        f"{BASE_URL}/chat/completions",
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            return json.loads(resp.read())["message"]
+            data = json.loads(resp.read())
+            return data["choices"][0]["message"]
+    except urllib.error.HTTPError as e:
+        body = e.read().decode()
+        print(f"ERROR: API returned {e.code}: {body}", file=sys.stderr)
+        sys.exit(1)
     except urllib.error.URLError as e:
-        print(f"ERROR: Cannot reach Ollama at {OLLAMA_BASE_URL}: {e}", file=sys.stderr)
+        print(f"ERROR: Cannot reach {BASE_URL}: {e}", file=sys.stderr)
         sys.exit(1)
 
 
@@ -147,7 +158,15 @@ def handle_tool_calls(tool_calls: list[dict]) -> list[dict]:
     for tc in tool_calls:
         fn = tc["function"]
         name = fn["name"]
-        args = fn.get("arguments", {})
+        raw_args = fn.get("arguments", {})
+        # OpenAI returns arguments as a JSON string; parse it
+        if isinstance(raw_args, str):
+            try:
+                args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                args = {}
+        else:
+            args = raw_args
         call_id = tc.get("id", "call_0")
 
         if name == "run_bash":
@@ -163,6 +182,27 @@ def handle_tool_calls(tool_calls: list[dict]) -> list[dict]:
     return results
 
 
+# ── Debug helpers ─────────────────────────────────────────────────────────────
+
+class _DualWriter:
+    """Write to two streams simultaneously (real stdout + log file)."""
+    def __init__(self, primary, secondary):
+        self._primary = primary
+        self._secondary = secondary
+    def write(self, data):
+        try: self._primary.write(data)
+        except Exception: pass
+        try: self._secondary.write(data)
+        except Exception: pass
+    def flush(self):
+        try: self._primary.flush()
+        except Exception: pass
+        try: self._secondary.flush()
+        except Exception: pass
+    def __getattr__(self, name):
+        return getattr(self._primary, name)
+
+
 # ── Main agent loop ───────────────────────────────────────────────────────────
 
 def run(initial_prompt: str) -> None:
@@ -171,13 +211,22 @@ def run(initial_prompt: str) -> None:
         {"role": "user",   "content": initial_prompt},
     ]
 
-    print(f"[clawrunner] agent={os.environ.get('CLAWTEAM_AGENT_NAME', 'agent')} "
-          f"team={os.environ.get('CLAWTEAM_TEAM_NAME', 'team')} "
-          f"model={MODEL}", flush=True)
+    agent_name = os.environ.get('CLAWTEAM_AGENT_NAME', 'agent')
+    team_name  = os.environ.get('CLAWTEAM_TEAM_NAME', 'team')
+
+    # Write a log file so we can debug subprocess runs (stdout goes to DEVNULL)
+    log_path = f"/tmp/clawrunner-{team_name}-{agent_name}.log"
+    _log_fh = open(log_path, "w")
+    import sys as _sys
+    _sys.stdout = _DualWriter(_sys.stdout, _log_fh)
+    _sys.stderr = _DualWriter(_sys.stderr, _log_fh)
+
+    print(f"[clawrunner] agent={agent_name} team={team_name} model={MODEL} "
+          f"key={'set' if API_KEY else 'MISSING'}", flush=True)
 
     for turn in range(MAX_TURNS):
         log(f"turn {turn + 1}/{MAX_TURNS}")
-        msg = ollama_chat(messages)
+        msg = openai_chat(messages)
         messages.append(msg)
 
         content  = msg.get("content") or ""
