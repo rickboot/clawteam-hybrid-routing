@@ -1,1 +1,5 @@
 .venv/
+ClawTeam/
+~/.clawteam/
+litellm.db
+.claude/settings.local.json
