@@ -220,9 +220,15 @@ def run(initial_prompt: str) -> None:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: clawrunner.py \"your task prompt\"", file=sys.stderr)
+    args = sys.argv[1:]
+    if not args:
+        print("Usage: clawrunner.py [-p] \"your task prompt\"", file=sys.stderr)
         sys.exit(1)
 
-    prompt = " ".join(sys.argv[1:])
+    # ClawTeam passes prompt as: -p "task" for unknown commands
+    if args[0] == "-p" and len(args) > 1:
+        prompt = " ".join(args[1:])
+    else:
+        prompt = " ".join(args)
+
     run(prompt)
