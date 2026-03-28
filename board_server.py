@@ -381,11 +381,6 @@ init();
 
 # ── Button to inject into the ClawTeam board header ───────────────────────────
 
-# Injected into the nav's right-side flex div, before the status dot
-SETTINGS_BUTTON = """<a href="/config" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:rgba(255,255,255,0.45);background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:6px 13px;text-decoration:none;margin-right:12px;transition:all 0.15s;" onmouseover="this.style.color='rgba(255,255,255,0.8)';this.style.borderColor='rgba(255,255,255,0.2)'" onmouseout="this.style.color='rgba(255,255,255,0.45)';this.style.borderColor='rgba(255,255,255,0.1)'"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Model Config</a>"""
-
-# The inject_after string targets the nav's right-side flex div
-_INJECT_AFTER = "<div style={{display:'flex',alignItems:'center',marginLeft:'auto'}}>"
 
 # ── Extended board handler ─────────────────────────────────────────────────────
 
@@ -419,19 +414,6 @@ class ExtendedBoardHandler(BoardHandler):
 
         elif path == "/api/config":
             self._serve_json(read_config())
-
-        elif path == "/" or path == "/index.html":
-            # Serve the board's index.html with our Settings button injected
-            from clawteam.board.server import _STATIC_DIR
-            filepath = _STATIC_DIR / "index.html"
-            html = filepath.read_text()
-            html = html.replace(_INJECT_AFTER, _INJECT_AFTER + SETTINGS_BUTTON, 1)
-            body = html.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
 
         else:
             super().do_GET()
