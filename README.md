@@ -49,7 +49,7 @@ Each agent subprocess runs `clawrunner.py`, which loops: call the model → exec
 ### Step 3 — Watch task progress
 
 ```bash
-watch -n 3 clawteam task list hf5
+while true; do clawteam task list hf5; sleep 3; done
 ```
 
 Polls the task ledger every 3 seconds. Tasks move from `pending → in_progress → completed` as agents work. Expect 5–15 minutes for all 7 tasks to complete with gpt-4o-mini.

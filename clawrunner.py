@@ -51,7 +51,7 @@ BASE_URL  = _agent_cfg.get("base_url") or os.environ.get("CLAWRUNNER_BASE_URL", 
 BASE_URL  = BASE_URL.rstrip("/")
 MODEL     = _agent_cfg.get("model") or os.environ.get("CLAWRUNNER_MODEL", "gpt-4o-mini")
 API_KEY   = os.environ.get("OPENAI_API_KEY", "")
-MAX_TURNS = int(os.environ.get("CLAWRUNNER_TURNS", "20"))
+MAX_TURNS = int(os.environ.get("CLAWRUNNER_TURNS", "40"))
 VERBOSE   = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
 
 # ── System prompt ─────────────────────────────────────────────────────────────
@@ -109,8 +109,7 @@ TOOLS = [
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def log(msg: str) -> None:
-    if VERBOSE:
-        print(f"[clawrunner] {msg}", file=sys.stderr)
+    print(f"[clawrunner] {msg}", flush=True)
 
 
 def run_bash(command: str) -> str:
