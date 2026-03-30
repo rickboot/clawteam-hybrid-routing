@@ -13,6 +13,8 @@ Usage:
 import argparse
 import json
 import os
+import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -379,8 +381,144 @@ init();
 </body>
 </html>"""
 
-# ── Button to inject into the ClawTeam board header ───────────────────────────
+CLAWTEAM_BIN = os.environ.get("CLAWTEAM_BIN", "clawteam")
 
+LAUNCH_PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>New Analysis — ClawTeam</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #050505; --surface: rgba(20,20,20,0.8); --border: rgba(255,255,255,0.08);
+    --border-hover: rgba(255,255,255,0.15); --text: #ffffff; --text-sec: #9ca3af;
+    --text-ter: #6b7280; --accent: #6366f1; --accent-glow: rgba(99,102,241,0.3);
+    --green: #10b981;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Outfit', sans-serif; background: var(--bg); color: var(--text);
+         min-height: 100vh; padding: 40px 28px; }
+  .ambient { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: -1;
+             pointer-events: none; overflow: hidden; }
+  .orb { position: absolute; border-radius: 50%; filter: blur(140px); opacity: 0.12; }
+  .orb1 { width: 600px; height: 600px; top: -200px; left: -100px; background: #6366f1; }
+  .orb2 { width: 400px; height: 400px; bottom: -100px; right: -100px; background: #8b5cf6; }
+  .back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+          color: var(--text-ter); text-decoration: none; margin-bottom: 28px; transition: color 0.15s; }
+  .back:hover { color: var(--text-sec); }
+  h1 { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+  .subtitle { font-size: 14px; color: var(--text-sec); margin-bottom: 36px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+          padding: 28px; max-width: 600px; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--text-sec);
+          text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
+  .hint { font-size: 11px; color: var(--text-ter); margin-top: 5px; }
+  .field { margin-bottom: 24px; }
+  textarea, input[type=text] {
+    width: 100%; background: rgba(0,0,0,0.4); border: 1px solid var(--border);
+    border-radius: 10px; color: var(--text); font-family: 'Outfit', sans-serif;
+    font-size: 14px; padding: 12px 14px; outline: none; transition: border-color 0.12s;
+    resize: vertical;
+  }
+  textarea:focus, input[type=text]:focus { border-color: var(--accent); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 600;
+          cursor: pointer; border: 1px solid var(--border); background: transparent;
+          color: var(--text-ter); transition: all 0.12s; }
+  .chip:hover { border-color: var(--border-hover); color: var(--text-sec); }
+  .chip.active { background: rgba(99,102,241,0.2); border-color: var(--accent); color: #c7d2fe; }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+  .btn-launch { background: var(--accent); color: white; border: none; border-radius: 10px;
+                padding: 11px 28px; font-size: 14px; font-weight: 600;
+                font-family: 'Outfit', sans-serif; cursor: pointer;
+                box-shadow: 0 0 20px var(--accent-glow); transition: background 0.12s; }
+  .btn-launch:hover { background: #4f46e5; }
+  .btn-launch:disabled { opacity: 0.5; cursor: not-allowed; }
+  .status { font-size: 13px; color: var(--text-ter); }
+  .status.ok { color: var(--green); }
+  .status.err { color: #ef4444; }
+</style>
+</head>
+<body>
+<div class="ambient"><div class="orb orb1"></div><div class="orb orb2"></div></div>
+<a class="back" href="/">← Back to Board</a>
+<h1>New Analysis</h1>
+<p class="subtitle">Launch a fresh 7-agent team. The board will update live once agents start.</p>
+<div class="card">
+  <div class="field">
+    <label>Stock / Goal</label>
+    <div class="chips" id="chips"></div>
+    <textarea id="goal" rows="3">Analyze NVDA — provide a buy/sell/hold decision with reasoning</textarea>
+    <p class="hint">Agents will use their own knowledge to analyze. No live data required.</p>
+  </div>
+  <div class="field">
+    <label>Team Name <span style="color:var(--text-ter);font-weight:400;text-transform:none">(auto-generated if blank)</span></label>
+    <input type="text" id="teamName" placeholder="e.g. hf-demo-1">
+  </div>
+  <div class="actions">
+    <button class="btn-launch" id="launchBtn" onclick="launch()">▶ Launch Analysis</button>
+    <span class="status" id="status"></span>
+  </div>
+</div>
+
+<script>
+const PRESETS = [
+  { label: "NVDA", goal: "Analyze NVDA — provide a buy/sell/hold decision with reasoning" },
+  { label: "AAPL", goal: "Analyze AAPL — provide a buy/sell/hold decision with reasoning" },
+  { label: "MSFT", goal: "Analyze MSFT — provide a buy/sell/hold decision with reasoning" },
+  { label: "TSLA", goal: "Analyze TSLA — provide a buy/sell/hold decision with reasoning" },
+  { label: "AMZN", goal: "Analyze AMZN — provide a buy/sell/hold decision with reasoning" },
+];
+
+const chips = document.getElementById("chips");
+PRESETS.forEach(p => {
+  const b = document.createElement("button");
+  b.className = "chip" + (p.label === "NVDA" ? " active" : "");
+  b.textContent = p.label;
+  b.onclick = () => {
+    document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+    b.classList.add("active");
+    document.getElementById("goal").value = p.goal;
+  };
+  chips.appendChild(b);
+});
+
+async function launch() {
+  const goal = document.getElementById("goal").value.trim();
+  const teamName = document.getElementById("teamName").value.trim();
+  if (!goal) { setStatus("Enter a goal first", "err"); return; }
+  const btn = document.getElementById("launchBtn");
+  btn.disabled = true;
+  setStatus("Launching...", "");
+  try {
+    const r = await fetch("/api/launch", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ goal, team_name: teamName }),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      setStatus(`✓ Launched team "${d.team_name}"`, "ok");
+      setTimeout(() => { window.location.href = "/"; }, 1500);
+    } else {
+      setStatus("Error: " + d.error, "err");
+      btn.disabled = false;
+    }
+  } catch(e) {
+    setStatus("Request failed: " + e.message, "err");
+    btn.disabled = false;
+  }
+}
+
+function setStatus(msg, cls) {
+  const s = document.getElementById("status");
+  s.textContent = msg; s.className = "status " + cls;
+}
+</script>
+</body>
+</html>"""
 
 # ── Extended board handler ─────────────────────────────────────────────────────
 
@@ -389,7 +527,102 @@ class ExtendedBoardHandler(BoardHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
 
-        if path == "/config":
+        if path.startswith("/api/telemetry/"):
+            team = path[len("/api/telemetry/"):]
+            PRICING = {
+                "gpt-4o":       {"input": 2.50,  "output": 10.00},
+                "gpt-4o-mini":  {"input": 0.15,  "output": 0.60},
+                "gpt-4-turbo":  {"input": 10.00, "output": 30.00},
+                "o1-mini":      {"input": 1.10,  "output": 4.40},
+                "o3-mini":      {"input": 1.10,  "output": 4.40},
+            }
+            CLOUD_EQUIV_MODEL = "gpt-4o-mini"
+            equiv_price = PRICING[CLOUD_EQUIV_MODEL]
+
+            by_model = {}
+            total_prompt = total_completion = 0
+            total_actual_cost = 0.0
+
+            import glob
+            for fpath in glob.glob(f"/tmp/clawrunner-{team}-*-telemetry.json"):
+                try:
+                    with open(fpath) as f:
+                        ag = json.load(f)
+                except Exception:
+                    continue
+                model = ag.get("model", "unknown")
+                provider = ag.get("provider", "cloud")
+                pt = ag["totals"]["prompt_tokens"]
+                ct = ag["totals"]["completion_tokens"]
+                price = PRICING.get(model, {"input": 0, "output": 0})
+                cost = (pt * price["input"] + ct * price["output"]) / 1_000_000
+                avg_tps = ag["totals"].get("avg_tps", 0)
+
+                if model not in by_model:
+                    by_model[model] = {"model": model, "provider": provider,
+                                       "agents": 0, "prompt_tokens": 0,
+                                       "completion_tokens": 0, "cost_usd": 0.0,
+                                       "avg_tps": 0.0, "tps_samples": 0}
+                by_model[model]["agents"] += 1
+                by_model[model]["prompt_tokens"] += pt
+                by_model[model]["completion_tokens"] += ct
+                by_model[model]["cost_usd"] += cost
+                by_model[model]["avg_tps"] = (
+                    (by_model[model]["avg_tps"] * by_model[model]["tps_samples"] + avg_tps)
+                    / (by_model[model]["tps_samples"] + 1)
+                )
+                by_model[model]["tps_samples"] += 1
+                total_prompt += pt
+                total_completion += ct
+                total_actual_cost += cost
+
+            cloud_equiv = (total_prompt * equiv_price["input"] + total_completion * equiv_price["output"]) / 1_000_000
+            savings = cloud_equiv - total_actual_cost
+            savings_pct = round(savings / cloud_equiv * 100) if cloud_equiv > 0 else 0
+
+            for m in by_model.values():
+                m["cost_usd"] = round(m["cost_usd"], 6)
+                m["avg_tps"] = round(m["avg_tps"], 1)
+                del m["tps_samples"]
+
+            self._serve_json({
+                "by_model": list(by_model.values()),
+                "totals": {
+                    "prompt_tokens": total_prompt,
+                    "completion_tokens": total_completion,
+                    "actual_cost_usd": round(total_actual_cost, 6),
+                    "cloud_equiv_usd": round(cloud_equiv, 6),
+                    "savings_usd": round(savings, 6),
+                    "savings_pct": savings_pct,
+                    "cloud_equiv_model": CLOUD_EQUIV_MODEL,
+                },
+            })
+
+        elif path == "/api/status":
+            import signal
+            result = subprocess.run(['pgrep', '-f', 'clawrunner.py'], capture_output=True, text=True)
+            pids = [int(p) for p in result.stdout.split() if p.strip()]
+            self._serve_json({"running": len(pids), "pids": pids})
+
+        elif path == "/api/overview":
+            from clawteam.team.models import get_data_dir
+            teams = self.collector.collect_overview()
+            teams_dir = get_data_dir() / "teams"
+            def team_mtime(t):
+                d = teams_dir / t["name"]
+                return d.stat().st_mtime if d.exists() else 0
+            teams.sort(key=team_mtime)
+            self._serve_json(teams)
+
+        elif path == "/launch":
+            body = LAUNCH_PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        elif path == "/config":
             page = (
                 CONFIG_PAGE
                 .replace("__CLOUD_MODELS__", json.dumps(CLOUD_MODELS))
@@ -420,7 +653,34 @@ class ExtendedBoardHandler(BoardHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path == "/api/config":
+        if path == "/api/stop":
+            result = subprocess.run(['pkill', '-f', 'clawrunner.py'], capture_output=True)
+            self._serve_json({"ok": True, "killed": result.returncode == 0})
+
+        elif path == "/api/launch":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length))
+            goal = body.get("goal", "").strip()
+            team_name = body.get("team_name", "").strip() or f"hf-{int(time.time()) % 100000}"
+            if not goal:
+                self._serve_json({"ok": False, "error": "goal is required"}, 400)
+                return
+            try:
+                subprocess.Popen(
+                    [CLAWTEAM_BIN, "launch", "hedge-fund",
+                     "--goal", goal,
+                     "--team-name", team_name,
+                     "--profile", "openai",
+                     "--backend", "subprocess"],
+                    env=os.environ.copy(),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self._serve_json({"ok": True, "team_name": team_name})
+            except Exception as e:
+                self._serve_json({"ok": False, "error": str(e)}, 500)
+
+        elif path == "/api/config":
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length)
             try:

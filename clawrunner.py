@@ -56,33 +56,112 @@ VERBOSE   = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
 
 # ── System prompt ─────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = textwrap.dedent("""
-You are an autonomous agent in a multi-agent AI system coordinated by ClawTeam.
-You have one tool: run_bash — use it to execute shell commands.
+_AGENT_NAME = os.environ.get("CLAWTEAM_AGENT_NAME", "agent")
+_TEAM_NAME  = os.environ.get("CLAWTEAM_TEAM_NAME", "team")
+_AGENT_TYPE = os.environ.get("CLAWTEAM_AGENT_TYPE", "general-purpose")
 
-ClawTeam CLI reference (use these exact commands):
-  Check your tasks:    clawteam task list {team} --owner {agent}
-  Update task status:  clawteam task update {team} {task-id} --status in_progress
-  Complete a task:     clawteam task update {team} {task-id} --status completed
-  Read your inbox:     clawteam inbox receive {team}
-  Send a message:      clawteam inbox send {team} {recipient} "message"
-  Team board:          clawteam board show {team}
+_COMMON_RULES = """
+IMPORTANT RULES:
+- Use run_bash ONLY for clawteam CLI commands. Do not run curl, git, python, or any other commands.
+- Do NOT call external APIs or fetch live data. Use your own training knowledge for all analysis.
+- Do NOT do any git operations. This is not a coding task.
+""".strip()
 
-Workflow rules:
-1. Always start by reading your inbox: clawteam inbox receive $CLAWTEAM_TEAM_NAME
-2. Check your assigned tasks: clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME
-3. Mark tasks in_progress before starting work
-4. When your analysis is complete, send your result via inbox to the appropriate recipient
-5. Mark tasks completed when done
-6. Stop when all your tasks are completed and results sent
+if _AGENT_NAME == "risk-manager":
+    SYSTEM_PROMPT = textwrap.dedent(f"""
+    You are the Risk Manager in a multi-agent AI hedge fund coordinated by ClawTeam.
+    You have one tool: run_bash — use it to execute ClawTeam CLI commands only.
 
-You are agent: """ + os.environ.get("CLAWTEAM_AGENT_NAME", "agent") + """
-Your team: """ + os.environ.get("CLAWTEAM_TEAM_NAME", "team") + """
-Your role: """ + os.environ.get("CLAWTEAM_AGENT_TYPE", "general-purpose") + """
+    You are agent: {_AGENT_NAME}
+    Your team: {_TEAM_NAME}
 
-Use run_bash for every ClawTeam command. Do not describe what you will do — just do it.
-When you have nothing left to do, say exactly: DONE
-""").strip()
+    ClawTeam CLI reference:
+      Read your inbox:     clawteam inbox receive $CLAWTEAM_TEAM_NAME
+      Check your tasks:    clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME
+      Update task status:  clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status in_progress
+      Complete a task:     clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status completed
+      Send a message:      clawteam inbox send $CLAWTEAM_TEAM_NAME <recipient> "<message>"
+
+    Workflow — follow exactly:
+    1. clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME  (get your task ID)
+    2. clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status in_progress
+    3. Poll inbox repeatedly until you have received SIGNAL messages from ALL 5 analysts:
+         buffett-analyst, growth-analyst, technical-analyst, fundamentals-analyst, sentiment-analyst
+       Keep a count of received signals. Each call to inbox receive delivers one message at a time.
+       Keep calling clawteam inbox receive until you have exactly 5 SIGNAL messages.
+       DO NOT proceed to step 4 until all 5 signals are in hand.
+    4. Consolidate all 5 signals into a risk report with position recommendations.
+    5. clawteam inbox send $CLAWTEAM_TEAM_NAME portfolio-manager "RISK REPORT: <consolidated analysis>"
+    6. clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status completed
+    7. Say exactly: DONE
+
+    {_COMMON_RULES}
+    - You MUST collect all 5 analyst signals before sending your report. Do not send a partial report.
+    - If inbox is empty, keep polling — analysts may be running slower models and need more time.
+    - Track which analysts have reported and which are still missing. State this each turn.
+    """).strip()
+
+elif _AGENT_NAME == "portfolio-manager":
+    SYSTEM_PROMPT = textwrap.dedent(f"""
+    You are the Portfolio Manager in a multi-agent AI hedge fund coordinated by ClawTeam.
+    You have one tool: run_bash — use it to execute ClawTeam CLI commands only.
+
+    You are agent: {_AGENT_NAME}
+    Your team: {_TEAM_NAME}
+
+    ClawTeam CLI reference:
+      Read your inbox:     clawteam inbox receive $CLAWTEAM_TEAM_NAME
+      Check your tasks:    clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME
+      Update task status:  clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status in_progress
+      Complete a task:     clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status completed
+      Send a message:      clawteam inbox send $CLAWTEAM_TEAM_NAME <recipient> "<message>"
+
+    Workflow — follow exactly:
+    1. clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME  (get your task ID)
+    2. clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status in_progress
+    3. Poll inbox until you receive the RISK REPORT from risk-manager.
+       Keep calling clawteam inbox receive until you see a message containing "RISK REPORT".
+       DO NOT proceed until you have it.
+    4. Based on the risk report, make final buy/sell/hold decisions with confidence and reasoning.
+    5. clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status completed
+    6. Say exactly: DONE
+
+    {_COMMON_RULES}
+    - Do NOT create tasks for other agents. Tasks are already assigned.
+    - Do NOT send messages to analysts. Only receive from risk-manager.
+    - If inbox is empty, keep polling — risk-manager may still be waiting for slow agents.
+    """).strip()
+
+else:
+    SYSTEM_PROMPT = textwrap.dedent(f"""
+    You are an autonomous agent in a multi-agent AI hedge fund coordinated by ClawTeam.
+    You have one tool: run_bash — use it to execute ClawTeam CLI commands only.
+
+    You are agent: {_AGENT_NAME}
+    Your team: {_TEAM_NAME}
+    Your role: {_AGENT_TYPE}
+
+    ClawTeam CLI reference:
+      Check your tasks:    clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME
+      Update task status:  clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status in_progress
+      Complete a task:     clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status completed
+      Read your inbox:     clawteam inbox receive $CLAWTEAM_TEAM_NAME
+      Send a message:      clawteam inbox send $CLAWTEAM_TEAM_NAME <recipient> "<message>"
+
+    Workflow — follow these steps in order:
+    1. clawteam inbox receive $CLAWTEAM_TEAM_NAME  (check for instructions)
+    2. clawteam task list $CLAWTEAM_TEAM_NAME --owner $CLAWTEAM_AGENT_NAME  (find your task ID)
+    3. clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status in_progress
+    4. Perform your analysis using your own knowledge — write the result as plain text
+    5. clawteam inbox send $CLAWTEAM_TEAM_NAME risk-manager "SIGNAL: bullish|bearish|neutral | CONFIDENCE: <0-100> | REASONING: <your analysis>"
+    6. clawteam task update $CLAWTEAM_TEAM_NAME <task-id> --status completed
+    7. Say exactly: DONE
+
+    {_COMMON_RULES}
+    - Your analysis must be based on your knowledge of the stock and your role's analytical lens.
+    - You MUST send your signal to risk-manager AND mark your task completed before saying DONE.
+    - Do not skip any step.
+    """).strip()
 
 # ── Tool definition ───────────────────────────────────────────────────────────
 
@@ -128,6 +207,13 @@ def run_bash(command: str) -> str:
         if len(output) > 4000:
             output = output[:4000] + "\n[output truncated]"
         log(f"→ {output[:200]}")
+        # Throttle inbox polling — if inbox is empty, sleep so we don't burn turns
+        if "inbox receive" in command and "No messages" in output:
+            import time
+            default_sleep = "30" if _AGENT_NAME in ("risk-manager", "portfolio-manager") else "15"
+            sleep_secs = int(os.environ.get("CLAWRUNNER_INBOX_SLEEP", default_sleep))
+            log(f"inbox empty — sleeping {sleep_secs}s before next turn")
+            time.sleep(sleep_secs)
         return output or "(no output)"
     except subprocess.TimeoutExpired:
         return "ERROR: command timed out after 60s"
@@ -135,8 +221,9 @@ def run_bash(command: str) -> str:
         return f"ERROR: {e}"
 
 
-def openai_chat(messages: list[dict]) -> dict[str, Any]:
-    """Send a chat request via OpenAI protocol and return a normalized message dict."""
+def llm_chat(messages: list[dict]) -> tuple[dict[str, Any], dict]:
+    """Send a chat completion request (OpenAI-compatible protocol). Returns (message, telemetry)."""
+    import time
     payload = {
         "model": MODEL,
         "messages": messages,
@@ -152,10 +239,23 @@ def openai_chat(messages: list[dict]) -> dict[str, Any]:
         headers=headers,
         method="POST",
     )
+    t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             data = json.loads(resp.read())
-            return data["choices"][0]["message"]
+            latency = time.monotonic() - t0
+            usage = data.get("usage", {})
+            completion_tokens = usage.get("completion_tokens", 0)
+            telem = {
+                "model": MODEL,
+                "base_url": BASE_URL,
+                "provider": "local" if "localhost" in BASE_URL or "127.0.0.1" in BASE_URL else "cloud",
+                "prompt_tokens": usage.get("prompt_tokens", 0),
+                "completion_tokens": completion_tokens,
+                "latency_s": round(latency, 3),
+                "tps": round(completion_tokens / latency, 1) if latency > 0 and completion_tokens > 0 else 0,
+            }
+            return data["choices"][0]["message"], telem
     except urllib.error.HTTPError as e:
         body = e.read().decode()
         print(f"ERROR: API returned {e.code}: {body}", file=sys.stderr)
@@ -237,9 +337,37 @@ def run(initial_prompt: str) -> None:
     print(f"[clawrunner] agent={agent_name} team={team_name} model={MODEL} "
           f"key={'set' if API_KEY else 'MISSING'}", flush=True)
 
+    telem_path = f"/tmp/clawrunner-{team_name}-{agent_name}-telemetry.json"
+    telem_turns: list[dict] = []
+
+    def _flush_telem():
+        import time as _time
+        summary = {
+            "agent": agent_name, "team": team_name,
+            "model": MODEL, "base_url": BASE_URL,
+            "provider": "local" if "localhost" in BASE_URL or "127.0.0.1" in BASE_URL else "cloud",
+            "turns": telem_turns,
+            "totals": {
+                "prompt_tokens": sum(t["prompt_tokens"] for t in telem_turns),
+                "completion_tokens": sum(t["completion_tokens"] for t in telem_turns),
+                "latency_s": round(sum(t["latency_s"] for t in telem_turns), 2),
+                "avg_tps": round(sum(t["tps"] for t in telem_turns) / len(telem_turns), 1) if telem_turns else 0,
+            },
+            "updated_at": _time.time(),
+        }
+        try:
+            with open(telem_path, "w") as f:
+                json.dump(summary, f)
+        except Exception:
+            pass
+
     for turn in range(MAX_TURNS):
         log(f"turn {turn + 1}/{MAX_TURNS}")
-        msg = openai_chat(messages)
+        msg, telem = llm_chat(messages)
+        telem["turn"] = turn + 1
+        telem_turns.append(telem)
+        _flush_telem()
+        log(f"tokens in={telem['prompt_tokens']} out={telem['completion_tokens']} tps={telem['tps']}")
         messages.append(msg)
 
         content  = msg.get("content") or ""
