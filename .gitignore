@@ -3,3 +3,5 @@ ClawTeam/
 ~/.clawteam/
 litellm.db
 .claude/settings.local.json
+env.sh
+

@@ -14,8 +14,11 @@ Environment variables:
     CLAWRUNNER_BASE_URL API base URL (default: https://api.openai.com/v1)
                         For Ollama: http://localhost:11434/v1
     CLAWRUNNER_MODEL    Model to use (default: gpt-4o-mini)
-    CLAWRUNNER_TURNS    Max conversation turns (default: 20)
+    CLAWRUNNER_TURNS    Max conversation turns (default: 40)
     CLAWRUNNER_VERBOSE  Set to 1 for debug output
+    CLAWRUNNER_MAX_EMPTY_INBOX_STREAK  Exit after N consecutive empty inbox polls (risk-manager / portfolio-manager); default 40
+    CLAWRUNNER_MAX_RUN_WALL_SEC  If >0, hard cap on wall-clock run time (seconds)
+    CLAWRUNNER_BASH_RETRIES  Retries for transient run_bash failures (default 2)
 
 Direct usage:
     python3 clawrunner.py "Analyze NVDA and send signal to risk-manager"
@@ -28,9 +31,20 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 from typing import Any
+
+# Analyst roles that must inbox-send SIGNAL before DONE
+_ANALYST_AGENTS = frozenset({
+    "buffett-analyst",
+    "growth-analyst",
+    "technical-analyst",
+    "fundamentals-analyst",
+    "sentiment-analyst",
+})
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -191,34 +205,141 @@ def log(msg: str) -> None:
     print(f"[clawrunner] {msg}", flush=True)
 
 
+def _fail_stuck(reason: str) -> None:
+    print(f"\n[clawrunner] FATAL (stuck or incomplete workflow): {reason}", flush=True)
+    print(
+        "[clawrunner] Exiting with error so the run does not hang indefinitely. "
+        "See this log and /tmp/clawrunner-<team>-<agent>.log.",
+        flush=True,
+    )
+    sys.exit(1)
+
+
+@dataclass
+class RunState:
+    """Tracks workflow progress and inbox polling for stuck detection."""
+
+    t0: float = field(default_factory=time.monotonic)
+    consecutive_empty_inbox: int = 0
+    risk_signals_seen: int = 0
+    saw_risk_report: bool = False
+    analyst_sent_signal: bool = False
+    analyst_task_completed: bool = False
+    rm_sent_report: bool = False
+    rm_task_completed: bool = False
+    pm_task_completed: bool = False
+    premature_done_rounds: int = 0
+
+
+def _observe_tool_outcome(command: str, output: str, state: RunState) -> None:
+    cmd_l = command.lower()
+    out_u = output.upper()
+
+    if "inbox receive" in cmd_l:
+        if "no messages" in output.lower():
+            state.consecutive_empty_inbox += 1
+        else:
+            state.consecutive_empty_inbox = 0
+            if _AGENT_NAME == "risk-manager":
+                if "SIGNAL:" in out_u and "EXITED UNEXPECTEDLY" not in out_u:
+                    state.risk_signals_seen += 1
+            if _AGENT_NAME == "portfolio-manager" and "RISK REPORT" in out_u:
+                state.saw_risk_report = True
+        return
+
+    if _AGENT_NAME in _ANALYST_AGENTS:
+        if "inbox send" in cmd_l and "risk-manager" in cmd_l and "SIGNAL" in command.upper():
+            if "OK" in output:
+                state.analyst_sent_signal = True
+        if "task update" in cmd_l and "completed" in cmd_l and "OK" in output:
+            state.analyst_task_completed = True
+
+    if _AGENT_NAME == "risk-manager":
+        if (
+            "inbox send" in cmd_l
+            and "portfolio-manager" in cmd_l
+            and "RISK REPORT" in command.upper()
+            and "OK" in output
+        ):
+            state.rm_sent_report = True
+        if "task update" in cmd_l and "completed" in cmd_l and "OK" in output:
+            state.rm_task_completed = True
+
+    if _AGENT_NAME == "portfolio-manager":
+        if "task update" in cmd_l and "completed" in cmd_l and "OK" in output:
+            state.pm_task_completed = True
+
+
+def _check_stuck_inbox(state: RunState) -> None:
+    max_empty = int(os.environ.get("CLAWRUNNER_MAX_EMPTY_INBOX_STREAK", "40"))
+    max_wall = int(os.environ.get("CLAWRUNNER_MAX_RUN_WALL_SEC", "0"))
+
+    if max_wall > 0 and (time.monotonic() - state.t0) >= max_wall:
+        _fail_stuck(
+            f"Exceeded CLAWRUNNER_MAX_RUN_WALL_SEC={max_wall}s (agent={_AGENT_NAME}, team={_TEAM_NAME})."
+        )
+
+    if state.consecutive_empty_inbox < max_empty:
+        return
+
+    if _AGENT_NAME == "risk-manager" and state.risk_signals_seen < 5:
+        _fail_stuck(
+            f"Timed out polling inbox: {state.risk_signals_seen}/5 analyst SIGNAL messages after "
+            f"{max_empty} consecutive empty inbox receives. Other agents may have failed, used local "
+            f"models without tool calls, or not sent to risk-manager. Inspect /tmp/clawrunner-* logs."
+        )
+
+    if _AGENT_NAME == "portfolio-manager" and not state.saw_risk_report:
+        _fail_stuck(
+            f"Timed out polling inbox: no RISK REPORT after {max_empty} consecutive empty receives. "
+            "Risk-manager may be blocked waiting for five analyst signals."
+        )
+
+
 def run_bash(command: str) -> str:
     """Execute a bash command, return combined stdout+stderr (truncated)."""
-    log(f"$ {command}")
-    try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env={**os.environ, "PATH": os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"},
-        )
-        output = (result.stdout + result.stderr).strip()
-        if len(output) > 4000:
-            output = output[:4000] + "\n[output truncated]"
-        log(f"→ {output[:200]}")
-        # Throttle inbox polling — if inbox is empty, sleep so we don't burn turns
-        if "inbox receive" in command and "No messages" in output:
-            import time
-            default_sleep = "30" if _AGENT_NAME in ("risk-manager", "portfolio-manager") else "15"
-            sleep_secs = int(os.environ.get("CLAWRUNNER_INBOX_SLEEP", default_sleep))
-            log(f"inbox empty — sleeping {sleep_secs}s before next turn")
-            time.sleep(sleep_secs)
-        return output or "(no output)"
-    except subprocess.TimeoutExpired:
-        return "ERROR: command timed out after 60s"
-    except Exception as e:
-        return f"ERROR: {e}"
+    retries = max(0, int(os.environ.get("CLAWRUNNER_BASH_RETRIES", "2")))
+    last_out = "(no output)"
+    for attempt in range(retries + 1):
+        log(f"$ {command}" + (f"  (retry {attempt})" if attempt else ""))
+        try:
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={**os.environ, "PATH": os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"},
+            )
+            output = (result.stdout + result.stderr).strip()
+            if len(output) > 4000:
+                output = output[:4000] + "\n[output truncated]"
+            log(f"→ {output[:200]}")
+            transient = (
+                "ERROR: command timed out" in output
+                or "connection refused" in output.lower()
+                or "temporarily unavailable" in output.lower()
+            )
+            if transient and attempt < retries:
+                time.sleep(1.0 + attempt)
+                last_out = output
+                continue
+            # Throttle inbox polling — if inbox is empty, sleep so we don't burn turns
+            if "inbox receive" in command and "No messages" in output:
+                default_sleep = "30" if _AGENT_NAME in ("risk-manager", "portfolio-manager") else "15"
+                sleep_secs = int(os.environ.get("CLAWRUNNER_INBOX_SLEEP", default_sleep))
+                log(f"inbox empty — sleeping {sleep_secs}s before next turn")
+                time.sleep(sleep_secs)
+            return output or "(no output)"
+        except subprocess.TimeoutExpired:
+            last_out = "ERROR: command timed out after 60s"
+            if attempt < retries:
+                time.sleep(1.0 + attempt)
+                continue
+            return last_out
+        except Exception as e:
+            return f"ERROR: {e}"
+    return last_out
 
 
 def llm_chat(messages: list[dict]) -> tuple[dict[str, Any], dict]:
@@ -265,7 +386,7 @@ def llm_chat(messages: list[dict]) -> tuple[dict[str, Any], dict]:
         sys.exit(1)
 
 
-def handle_tool_calls(tool_calls: list[dict]) -> list[dict]:
+def handle_tool_calls(tool_calls: list[dict], state: RunState) -> list[dict]:
     """Execute tool calls and return tool result messages."""
     results = []
     for tc in tool_calls:
@@ -283,7 +404,11 @@ def handle_tool_calls(tool_calls: list[dict]) -> list[dict]:
         call_id = tc.get("id", "call_0")
 
         if name == "run_bash":
-            output = run_bash(args.get("command", ""))
+            cmd = args.get("command", "")
+            output = run_bash(cmd)
+            _observe_tool_outcome(cmd, output, state)
+            if "inbox receive" in cmd.lower():
+                _check_stuck_inbox(state)
         else:
             output = f"ERROR: unknown tool '{name}'"
 
@@ -361,7 +486,12 @@ def run(initial_prompt: str) -> None:
         except Exception:
             pass
 
+    state = RunState()
+
     for turn in range(MAX_TURNS):
+        if int(os.environ.get("CLAWRUNNER_MAX_RUN_WALL_SEC", "0")) > 0:
+            _check_stuck_inbox(state)
+
         log(f"turn {turn + 1}/{MAX_TURNS}")
         msg, telem = llm_chat(messages)
         telem["turn"] = turn + 1
@@ -377,14 +507,57 @@ def run(initial_prompt: str) -> None:
         if content:
             print(content, flush=True)
 
-        # Check for done signal
+        # Check for done signal (validated against observed clawteam actions)
         if "DONE" in content.upper() and not tool_calls:
+            ok_to_finish = True
+            nudge: str | None = None
+
+            if _AGENT_NAME in _ANALYST_AGENTS:
+                if not (state.analyst_sent_signal and state.analyst_task_completed):
+                    ok_to_finish = False
+                    state.premature_done_rounds += 1
+                    nudge = (
+                        "You said DONE but the workflow is not complete. Use run_bash only. Required: "
+                        "(1) clawteam inbox send <team> risk-manager \"SIGNAL: ...\" — wait for OK. "
+                        "(2) clawteam task update <team> <task-id> --status completed — wait for OK. "
+                        "Then say DONE."
+                    )
+
+            elif _AGENT_NAME == "risk-manager":
+                if state.risk_signals_seen < 5 or not state.rm_sent_report or not state.rm_task_completed:
+                    ok_to_finish = False
+                    state.premature_done_rounds += 1
+                    nudge = (
+                        f"You said DONE but requirements are not met: analyst SIGNALs seen={state.risk_signals_seen}/5, "
+                        f"sent RISK REPORT to portfolio-manager={state.rm_sent_report}, "
+                        f"task marked completed={state.rm_task_completed}. Complete all steps, then DONE."
+                    )
+
+            elif _AGENT_NAME == "portfolio-manager":
+                if not state.saw_risk_report or not state.pm_task_completed:
+                    ok_to_finish = False
+                    state.premature_done_rounds += 1
+                    nudge = (
+                        f"You said DONE but requirements are not met: received RISK REPORT={state.saw_risk_report}, "
+                        f"task marked completed={state.pm_task_completed}. Complete all steps, then DONE."
+                    )
+
+            if not ok_to_finish:
+                if state.premature_done_rounds >= 3:
+                    _fail_stuck(
+                        f"Model said DONE {state.premature_done_rounds} times without completing the workflow "
+                        f"(agent={_AGENT_NAME}, team={_TEAM_NAME})."
+                    )
+                log(f"rejecting premature DONE ({state.premature_done_rounds}/3)")
+                messages.append({"role": "user", "content": nudge or "Complete all workflow steps via run_bash, then DONE."})
+                continue
+
             print("[clawrunner] agent signalled DONE", flush=True)
             break
 
         # Execute tool calls
         if tool_calls:
-            tool_results = handle_tool_calls(tool_calls)
+            tool_results = handle_tool_calls(tool_calls, state)
             messages.extend(tool_results)
             continue
 
@@ -404,7 +577,8 @@ def run(initial_prompt: str) -> None:
             })
 
     else:
-        print(f"[clawrunner] reached max turns ({MAX_TURNS})", flush=True)
+        print(f"[clawrunner] FATAL: reached max turns ({MAX_TURNS}) without finishing.", flush=True)
+        sys.exit(1)
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────

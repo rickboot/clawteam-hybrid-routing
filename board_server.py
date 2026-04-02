@@ -665,20 +665,50 @@ class ExtendedBoardHandler(BoardHandler):
             if not goal:
                 self._serve_json({"ok": False, "error": "goal is required"}, 400)
                 return
+            launch_log = Path(f"/tmp/clawteam-launch-{team_name}.log")
             try:
-                subprocess.Popen(
-                    [CLAWTEAM_BIN, "launch", "hedge-fund",
-                     "--goal", goal,
-                     "--team-name", team_name,
-                     "--profile", "openai",
-                     "--backend", "subprocess"],
-                    env=os.environ.copy(),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                self._serve_json({"ok": True, "team_name": team_name})
+                with open(launch_log, "w") as lf:
+                    r = subprocess.run(
+                        [CLAWTEAM_BIN, "launch", "hedge-fund",
+                         "--goal", goal,
+                         "--team-name", team_name,
+                         "--profile", "openai",
+                         "--backend", "subprocess"],
+                        env=os.environ.copy(),
+                        stdout=lf,
+                        stderr=subprocess.STDOUT,
+                        timeout=120,
+                    )
+            except subprocess.TimeoutExpired:
+                try:
+                    with open(launch_log, "a") as lf:
+                        lf.write("\n[board_server] clawteam launch timed out after 120s\n")
+                except OSError:
+                    pass
+                self._serve_json({
+                    "ok": False,
+                    "error": f"Launch timed out (120s). Log: {launch_log}",
+                }, 504)
+                return
             except Exception as e:
                 self._serve_json({"ok": False, "error": str(e)}, 500)
+                return
+
+            if r.returncode != 0:
+                try:
+                    tail = launch_log.read_text()[-2000:]
+                except OSError:
+                    tail = "(could not read log)"
+                self._serve_json({
+                    "ok": False,
+                    "error": (
+                        f"clawteam launch failed (exit {r.returncode}). "
+                        f"See {launch_log}. Last output:\n{tail}"
+                    ),
+                }, 500)
+                return
+
+            self._serve_json({"ok": True, "team_name": team_name})
 
         elif path == "/api/config":
             length = int(self.headers.get("Content-Length", 0))

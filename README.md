@@ -86,7 +86,3 @@ export CLAWRUNNER_MODEL=qwen2.5:14b
 ```
 
 With AiDaptiv, Ollama offloads KV cache to NVMe, allowing 32B+ models to run within 16GB unified memory — matching the quality of cloud models locally.
-# teamclaw-hybrid
-# teamclaw-hybrid
-# teamclaw-hybrid
-# teamclaw-hybrid

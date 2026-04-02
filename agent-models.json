@@ -15,14 +15,14 @@
     "provider": "openai"
   },
   "growth-analyst": {
-    "model": "gpt-4o-mini",
-    "base_url": "https://api.openai.com/v1",
-    "provider": "openai"
+    "model": "llama3.1:8b",
+    "base_url": "http://localhost:11434/v1",
+    "provider": "ollama"
   },
   "fundamentals-analyst": {
-    "model": "gpt-4o-mini",
-    "base_url": "https://api.openai.com/v1",
-    "provider": "openai"
+    "model": "llama3.1:8b",
+    "base_url": "http://localhost:11434/v1",
+    "provider": "ollama"
   },
   "technical-analyst": {
     "model": "qwen2.5:7b",
