@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ClawTeam</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+  @keyframes pulse-glow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(10,132,255,0.5), inset 0 0 0 1px rgba(10,132,255,0.4); }
+    50%       { box-shadow: 0 0 10px 3px rgba(10,132,255,0.15), inset 0 0 0 1px rgba(10,132,255,0.6); }
+  }
+  @keyframes shimmer {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(300%); }
+  }
+  @keyframes breathe {
+    0%, 100% { opacity: 0.55; }
+    50%       { opacity: 1; }
+  }
+
+  :root {
+    --bg: #000000;
+    --surface: #0a0a0a;
+    --surface2: #111111;
+    --surface3: #1a1a1a;
+    --border: rgba(255,255,255,0.08);
+    --border-hover: rgba(255,255,255,0.15);
+    --text: #f5f5f7;
+    --text-secondary: #86868b;
+    --text-tertiary: #6e6e73;
+    --accent: #ffffff;
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --blue: #0a84ff;
+    --purple: #bf5af2;
+    --radius: 12px;
+    --radius-sm: 8px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+</style>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useMemo } = React;
+
+// ─── Styles ────────────────────────────────────────────────────────────────
+
+const S = {
+  nav: {
+    position: 'sticky', top: 0, zIndex: 100,
+    background: 'rgba(0,0,0,0.72)',
+    backdropFilter: 'saturate(180%) blur(20px)',
+    WebkitBackdropFilter: 'saturate(180%) blur(20px)',
+    borderBottom: '1px solid var(--border)',
+    padding: '0 32px', height: 52,
+    display: 'flex', alignItems: 'center', gap: 16,
+  },
+  navTitle: {
+    fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em',
+    color: 'var(--text)',
+  },
+  select: {
+    background: 'var(--surface2)', color: 'var(--text)',
+    border: '1px solid var(--border)', borderRadius: 8,
+    padding: '6px 12px', fontSize: 13, outline: 'none',
+    cursor: 'pointer',
+  },
+  statusDot: (connected) => ({
+    width: 8, height: 8, borderRadius: '50%', marginLeft: 'auto',
+    background: connected ? 'var(--green)' : 'var(--red)',
+    boxShadow: connected ? '0 0 8px var(--green)' : 'none',
+  }),
+  statusText: {
+    fontSize: 12, color: 'var(--text-tertiary)', marginLeft: 6,
+  },
+  container: {
+    maxWidth: 1200, margin: '0 auto', padding: '24px 32px',
+  },
+
+  // Summary cards
+  summaryGrid: {
+    display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)',
+    gap: 12, marginBottom: 24,
+  },
+  summaryCard: {
+    background: 'var(--surface)',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius)',
+    padding: '20px 16px', textAlign: 'center',
+    transition: 'border-color 0.2s',
+  },
+  summaryNum: (color) => ({
+    fontSize: 32, fontWeight: 700, letterSpacing: '-0.02em',
+    color: color, lineHeight: 1,
+  }),
+  summaryLabel: {
+    fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)',
+    textTransform: 'uppercase', letterSpacing: '0.06em',
+    marginTop: 6,
+  },
+
+  // Section
+  section: {
+    background: 'var(--surface)',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius)',
+    marginBottom: 20, overflow: 'hidden',
+  },
+  sectionHeader: {
+    padding: '14px 20px',
+    borderBottom: '1px solid var(--border)',
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+  },
+  sectionTitle: {
+    fontSize: 13, fontWeight: 600, color: 'var(--text)',
+    letterSpacing: '-0.01em',
+  },
+  sectionBadge: {
+    fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)',
+    background: 'var(--surface3)', borderRadius: 10,
+    padding: '2px 8px',
+  },
+
+  // Members
+  membersGrid: {
+    display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+    gap: 12,
+  },
+  memberCard: (selected) => ({
+    appearance: 'none',
+    width: '100%',
+    textAlign: 'left',
+    background: selected ? 'rgba(10,132,255,0.08)' : 'var(--surface2)',
+    border: selected ? '1px solid rgba(10,132,255,0.45)' : '1px solid var(--border)',
+    borderRadius: 'var(--radius)',
+    padding: '14px 16px',
+    cursor: 'pointer',
+    transition: 'border-color 0.15s, background 0.15s, transform 0.15s',
+  }),
+  memberCardTop: {
+    display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
+    gap: 12,
+  },
+  memberName: {
+    fontSize: 14, fontWeight: 600, color: 'var(--text)',
+  },
+  memberUser: {
+    fontSize: 12, color: 'var(--purple)', marginTop: 2,
+  },
+  memberType: {
+    fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4,
+  },
+  memberAction: (selected) => ({
+    fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
+    letterSpacing: '0.06em',
+    color: selected ? 'var(--blue)' : 'var(--text-tertiary)',
+  }),
+  inboxBadge: (count, selected) => ({
+    display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 10,
+    fontSize: 11, fontWeight: 500,
+    padding: '2px 8px', borderRadius: 10,
+    background: count > 0
+      ? (selected ? 'rgba(255,69,58,0.2)' : 'rgba(255,69,58,0.15)')
+      : 'var(--surface3)',
+    color: count > 0 ? 'var(--red)' : 'var(--text-tertiary)',
+  }),
+  sectionSubtext: {
+    fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4,
+  },
+
+  // Messages
+  msgList: {
+    maxHeight: 360, overflowY: 'auto',
+  },
+  msgControls: {
+    display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+  },
+  filterGroup: {
+    display: 'inline-flex', alignItems: 'center', gap: 6,
+    background: 'var(--surface2)', border: '1px solid var(--border)',
+    borderRadius: 999, padding: 4,
+  },
+  filterButton: (active, disabled) => ({
+    appearance: 'none',
+    border: 'none',
+    background: active ? 'var(--accent)' : 'transparent',
+    color: active ? 'var(--bg)' : 'var(--text-secondary)',
+    borderRadius: 999,
+    padding: '5px 10px',
+    fontSize: 11,
+    fontWeight: 600,
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.35 : 1,
+  }),
+  clearFilter: {
+    appearance: 'none',
+    border: '1px solid var(--border)',
+    background: 'var(--surface2)',
+    color: 'var(--text-secondary)',
+    borderRadius: 999,
+    padding: '5px 10px',
+    fontSize: 11,
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  msgItem: (highlighted) => ({
+    padding: '12px 20px',
+    borderBottom: '1px solid var(--border)',
+    transition: 'background 0.15s',
+    background: highlighted ? 'rgba(10,132,255,0.06)' : 'transparent',
+  }),
+  msgMeta: {
+    display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+    fontSize: 12, marginBottom: 6,
+  },
+  msgTag: {
+    fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
+    letterSpacing: '0.04em',
+    padding: '2px 6px', borderRadius: 4,
+    background: 'var(--surface3)', color: 'var(--text-tertiary)',
+  },
+  msgDirection: (kind) => {
+    const palette = {
+      direct: ['rgba(10,132,255,0.14)', 'var(--blue)'],
+      sent: ['rgba(10,132,255,0.14)', 'var(--blue)'],
+      received: ['rgba(48,209,88,0.14)', 'var(--green)'],
+      broadcast: ['rgba(191,90,242,0.14)', 'var(--purple)'],
+    };
+    const [bg, color] = palette[kind] || palette.direct;
+    return {
+      fontSize: 10,
+      fontWeight: 600,
+      textTransform: 'uppercase',
+      letterSpacing: '0.04em',
+      padding: '2px 6px',
+      borderRadius: 4,
+      background: bg,
+      color,
+    };
+  },
+  msgFlow: {
+    display: 'flex', alignItems: 'center', gap: 8, minWidth: 0,
+    color: 'var(--text-secondary)',
+  },
+  msgParty: (selected) => ({
+    color: selected ? 'var(--text)' : 'var(--text-secondary)',
+    fontWeight: selected ? 600 : 500,
+  }),
+  msgArrow: {
+    color: 'var(--text-tertiary)',
+    fontSize: 11,
+  },
+  msgTime: { color: 'var(--text-tertiary)', marginLeft: 'auto', fontSize: 11 },
+  msgContent: {
+    fontSize: 13, color: 'var(--text-secondary)',
+    lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+  },
+  msgEmpty: {
+    padding: 32, textAlign: 'center',
+    fontSize: 13, color: 'var(--text-tertiary)',
+  },
+
+  // Kanban
+  kanban: {
+    display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)',
+    gap: 12,
+  },
+  kanbanCol: {
+    background: 'var(--surface)',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius)',
+    minHeight: 200, overflow: 'hidden',
+  },
+  kanbanHeader: (color) => ({
+    padding: '12px 16px',
+    borderBottom: `2px solid ${color}`,
+    fontSize: 11, fontWeight: 600, textTransform: 'uppercase',
+    letterSpacing: '0.06em', color: color,
+    display: 'flex', justifyContent: 'space-between',
+  }),
+  kanbanBody: { padding: 8 },
+  taskCard: {
+    background: 'var(--surface2)',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius-sm)',
+    padding: '10px 12px', marginBottom: 6,
+    transition: 'border-color 0.15s',
+    cursor: 'default',
+  },
+  taskId: {
+    fontSize: 11, fontFamily: 'SF Mono, Menlo, monospace',
+    color: 'var(--text-tertiary)',
+  },
+  taskSubject: {
+    fontSize: 13, fontWeight: 500, color: 'var(--text)',
+    marginTop: 2, lineHeight: 1.4,
+  },
+  taskOwner: {
+    fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4,
+  },
+  taskBlocked: {
+    fontSize: 11, color: 'var(--red)', marginTop: 2,
+  },
+  emptyCol: {
+    padding: 24, textAlign: 'center',
+    fontSize: 12, color: 'var(--text-tertiary)',
+  },
+
+  // Team header
+  teamInfo: {
+    display: 'flex', alignItems: 'baseline', gap: 16,
+    marginBottom: 20,
+  },
+  teamName: {
+    fontSize: 28, fontWeight: 700, letterSpacing: '-0.03em',
+    color: 'var(--text)',
+  },
+  teamMeta: {
+    fontSize: 13, color: 'var(--text-tertiary)',
+  },
+};
+
+// ─── Components ────────────────────────────────────────────────────────────
+
+function SummaryCards({ summary }) {
+  const items = [
+    { key: 'pending', label: 'Pending', color: 'var(--orange)' },
+    { key: 'in_progress', label: 'In Progress', color: 'var(--blue)' },
+    { key: 'completed', label: 'Completed', color: 'var(--green)' },
+    { key: 'blocked', label: 'Blocked', color: 'var(--red)' },
+  ];
+  return (
+    <div style={S.summaryGrid}>
+      {items.map(it => (
+        <div key={it.key} style={S.summaryCard}>
+          <div style={S.summaryNum(it.color)}>{summary[it.key] || 0}</div>
+          <div style={S.summaryLabel}>{it.label}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function directionMeta(msg, selectedMemberKey) {
+  if (selectedMemberKey) {
+    if (msg.fromKey === selectedMemberKey && msg.toKey === selectedMemberKey) {
+      return { tone: 'sent', label: 'Self' };
+    }
+    if (msg.fromKey === selectedMemberKey) {
+      return { tone: 'sent', label: 'Sent' };
+    }
+    if (msg.toKey === selectedMemberKey) {
+      return { tone: 'received', label: 'Received' };
+    }
+  }
+  if (msg.isBroadcast) {
+    return { tone: 'broadcast', label: 'Broadcast' };
+  }
+  return { tone: 'direct', label: 'Direct' };
+}
+
+function formatMessageTime(timestamp) {
+  const time = (timestamp || '').slice(11, 19);
+  const date = (timestamp || '').slice(5, 10);
+  return [date, time].filter(Boolean).join(' ');
+}
+
+function Members({ members, selectedMemberKey, onSelectMember, agentCfg }) {
+  return (
+    <div style={S.section}>
+      <div style={S.sectionHeader}>
+        <div>
+          <div style={S.sectionTitle}>Members</div>
+          <div style={S.sectionSubtext}>Click an inbox to inspect that member&apos;s received and sent history.</div>
+        </div>
+        <span style={S.sectionBadge}>{members.length}</span>
+      </div>
+      <div style={S.membersGrid}>
+        {members.map(m => (
+          <button
+            key={m.memberKey || m.name}
+            type="button"
+            style={S.memberCard(selectedMemberKey === m.memberKey)}
+            aria-pressed={selectedMemberKey === m.memberKey}
+            onClick={() => onSelectMember(m.memberKey)}
+            onMouseEnter={e => e.currentTarget.style.borderColor = 'rgba(255,255,255,0.18)'}
+            onMouseLeave={e => e.currentTarget.style.borderColor = selectedMemberKey === m.memberKey ? 'rgba(10,132,255,0.45)' : 'rgba(255,255,255,0.08)'}
+          >
+            <div style={S.memberCardTop}>
+              <div>
+                <div style={S.memberName}>{m.name}</div>
+                {m.user && <div style={S.memberUser}>{m.user}</div>}
+                <div style={S.memberType}>{m.agentType}</div>
+                {agentCfg[m.name] && <div style={{fontSize:10,marginTop:3,padding:'2px 6px',borderRadius:4,display:'inline-block',background:agentCfg[m.name].provider==='ollama'?'rgba(16,185,129,0.12)':'rgba(59,130,246,0.12)',color:agentCfg[m.name].provider==='ollama'?'#6ee7b7':'#93c5fd',border:agentCfg[m.name].provider==='ollama'?'1px solid rgba(16,185,129,0.25)':'1px solid rgba(59,130,246,0.25)'}}>
+                  {agentCfg[m.name].provider==='ollama'?'Local':'Cloud'} · {agentCfg[m.name].model}{agentCfg[m.name].manual ? ' · pinned' : ''}
+                </div>}
+              </div>
+              <span style={S.memberAction(selectedMemberKey === m.memberKey)}>
+                {selectedMemberKey === m.memberKey ? 'Viewing' : 'Open inbox'}
+              </span>
+            </div>
+            <span style={S.inboxBadge(m.inboxCount, selectedMemberKey === m.memberKey)}>
+              {m.inboxCount > 0 ? `${m.inboxCount} new` : 'Inbox empty'}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Messages({ messages, members, selectedMemberKey, selectedMode, onChangeMode, onClearMember }) {
+  const selectedMember = useMemo(
+    () => members.find(member => member.memberKey === selectedMemberKey) || null,
+    [members, selectedMemberKey]
+  );
+  const modeText = {
+    all: 'all messages',
+    received: 'received messages',
+    sent: 'sent messages',
+  };
+
+  const sorted = useMemo(() => {
+    return [...messages].sort((a, b) =>
+      (b.timestamp || '').localeCompare(a.timestamp || '')
+    );
+  }, [messages]);
+
+  const filtered = useMemo(() => {
+    return sorted.filter(msg => {
+      const touchesSelected = !selectedMemberKey || msg.fromKey === selectedMemberKey || msg.toKey === selectedMemberKey;
+      if (!touchesSelected) return false;
+      if (!selectedMemberKey || selectedMode === 'all') return true;
+      if (selectedMode === 'received') return msg.toKey === selectedMemberKey;
+      if (selectedMode === 'sent') return msg.fromKey === selectedMemberKey;
+      return true;
+    });
+  }, [sorted, selectedMemberKey, selectedMode]);
+
+  const modes = [
+    { key: 'all', label: 'All' },
+    { key: 'received', label: 'Received' },
+    { key: 'sent', label: 'Sent' },
+  ];
+
+  return (
+    <div style={S.section}>
+      <div style={S.sectionHeader}>
+        <div>
+          <div style={S.sectionTitle}>Message History</div>
+          <div style={S.sectionSubtext}>
+            {selectedMember
+              ? `Viewing ${selectedMember.name}${selectedMember.user ? ` (${selectedMember.user})` : ''} · ${modeText[selectedMode] || selectedMode}.`
+              : 'Team-wide event log. Select a member inbox to switch perspective.'}
+          </div>
+        </div>
+        <div style={S.msgControls}>
+          {selectedMember && (
+            <button type="button" style={S.clearFilter} onClick={onClearMember}>
+              Clear member
+            </button>
+          )}
+          <div style={S.filterGroup}>
+            {modes.map(mode => {
+              const disabled = !selectedMember && mode.key !== 'all';
+              return (
+                <button
+                  key={mode.key}
+                  type="button"
+                  style={S.filterButton(selectedMode === mode.key, disabled)}
+                  aria-pressed={selectedMode === mode.key}
+                  disabled={disabled}
+                  onClick={() => !disabled && onChangeMode(mode.key)}
+                >
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
+          <span style={S.sectionBadge}>{filtered.length}</span>
+        </div>
+      </div>
+      <div style={S.msgList}>
+        {filtered.length === 0 ? (
+          <div style={S.msgEmpty}>
+            {selectedMember ? 'No message history for this view' : 'No message history yet'}
+          </div>
+        ) : filtered.map((msg, i) => {
+          const direction = directionMeta(msg, selectedMemberKey);
+          const fromLabel = msg.fromLabel || msg.from || 'system';
+          const toLabel = msg.toLabel || msg.to || 'everyone';
+          const highlightsSelected = Boolean(selectedMemberKey && (msg.fromKey === selectedMemberKey || msg.toKey === selectedMemberKey));
+          return (
+            <div key={`${msg.requestId || i}-${msg.timestamp || i}`} style={S.msgItem(highlightsSelected)}>
+              <div style={S.msgMeta}>
+                <span style={S.msgTag}>{msg.type || 'message'}</span>
+                <span style={S.msgDirection(direction.tone)}>{direction.label}</span>
+                <div style={S.msgFlow}>
+                  <span style={S.msgParty(msg.fromKey === selectedMemberKey)}>{fromLabel}</span>
+                  <span style={S.msgArrow}>{msg.isBroadcast ? '↠' : '→'}</span>
+                  <span style={S.msgParty(msg.toKey === selectedMemberKey)}>{toLabel}</span>
+                </div>
+                <span style={S.msgTime}>{formatMessageTime(msg.timestamp)}</span>
+              </div>
+              <div style={S.msgContent}>{(msg.content || '').replace(/\\n/g, '\n')}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function TaskCard({ task, status, agentCfg }) {
+  const cfg = (agentCfg || {})[task.owner];
+  const isLocal = cfg && cfg.provider === 'ollama';
+  const extraStyle = status === 'in_progress'
+    ? { borderColor: 'rgba(10,132,255,0.45)', animation: 'pulse-glow 2s ease infinite', position: 'relative', overflow: 'hidden' }
+    : status === 'pending'
+    ? { animation: 'breathe 3s ease infinite' }
+    : {};
+  return (
+    <div style={{...S.taskCard, ...extraStyle}}
+      onMouseEnter={e => e.currentTarget.style.borderColor = status === 'in_progress' ? 'rgba(10,132,255,0.7)' : 'rgba(255,255,255,0.2)'}
+      onMouseLeave={e => e.currentTarget.style.borderColor = status === 'in_progress' ? 'rgba(10,132,255,0.45)' : 'rgba(255,255,255,0.08)'}>
+      {status === 'in_progress' && (
+        <div style={{position:'absolute',top:0,left:0,width:'40%',height:'100%',background:'linear-gradient(90deg,transparent,rgba(10,132,255,0.07),transparent)',animation:'shimmer 2.5s linear infinite',pointerEvents:'none'}} />
+      )}
+      <div style={S.taskId}>#{(task.id || '').slice(0, 8)}</div>
+      <div style={S.taskSubject}>{task.subject || ''}</div>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginTop:4}}>
+        <div style={S.taskOwner}>{task.owner || '-'}</div>
+        {cfg && <div style={{fontSize:9,fontWeight:600,padding:'2px 5px',borderRadius:3,background:isLocal?'rgba(16,185,129,0.12)':'rgba(59,130,246,0.12)',color:isLocal?'#6ee7b7':'#93c5fd',border:isLocal?'1px solid rgba(16,185,129,0.25)':'1px solid rgba(59,130,246,0.25)',whiteSpace:'nowrap'}}>
+          {isLocal ? 'Local' : 'Cloud'}
+        </div>}
+      </div>
+      {status === 'blocked' && task.blockedBy && task.blockedBy.length > 0 && (
+        <div style={S.taskBlocked}>blocked by: {task.blockedBy.join(', ')}</div>
+      )}
+    </div>
+  );
+}
+
+function Kanban({ tasks, agentCfg }) {
+  const cols = [
+    { key: 'pending', label: 'Pending', color: 'var(--orange)' },
+    { key: 'in_progress', label: 'In Progress', color: 'var(--blue)' },
+    { key: 'completed', label: 'Completed', color: 'var(--green)' },
+    { key: 'blocked', label: 'Blocked', color: 'var(--red)' },
+  ];
+  return (
+    <div style={S.kanban}>
+      {cols.map(col => {
+        const items = tasks[col.key] || [];
+        return (
+          <div key={col.key} style={S.kanbanCol}>
+            <div style={S.kanbanHeader(col.color)}>
+              <span>{col.label}</span>
+              <span>{items.length}</span>
+            </div>
+            <div style={S.kanbanBody}>
+              {items.length === 0 ? (
+                <div style={S.emptyCol}>&mdash;</div>
+              ) : items.map(t => (
+                <TaskCard key={t.id} task={t} status={col.key} agentCfg={agentCfg} />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Dashboard({ data, agentCfg }) {
+  const { team, members = [], tasks = {}, taskSummary = {}, messages = [] } = data;
+  const [selectedMemberKey, setSelectedMemberKey] = useState('');
+  const [selectedMode, setSelectedMode] = useState('all');
+
+  useEffect(() => {
+    setSelectedMemberKey('');
+    setSelectedMode('all');
+  }, [team.name]);
+
+  useEffect(() => {
+    if (selectedMemberKey && !members.some(member => member.memberKey === selectedMemberKey)) {
+      setSelectedMemberKey('');
+      setSelectedMode('all');
+    }
+  }, [members, selectedMemberKey]);
+
+  function handleSelectMember(memberKey) {
+    setSelectedMemberKey(current => current === memberKey ? '' : memberKey);
+    setSelectedMode('all');
+  }
+
+  const pmMessages = messages.filter(m => m.fromKey === 'portfolio-manager' || m.from === 'portfolio-manager');
+  const finalMsg = pmMessages.length > 0 ? pmMessages[pmMessages.length - 1] : null;
+  const isComplete = taskSummary.completed > 0 && taskSummary.pending === 0 && taskSummary.in_progress === 0;
+
+  return (
+    <div style={S.container}>
+      <div style={S.teamInfo}>
+        <span style={S.teamName}>{team.name}</span>
+        <span style={S.teamMeta}>
+          led by {team.leaderName || '?'} &middot; {members.length} member{members.length !== 1 ? 's' : ''}
+          {team.description ? ` \u2014 ${team.description}` : ''}
+        </span>
+      </div>
+      <SummaryCards summary={taskSummary} />
+      {isComplete && finalMsg && (
+        <div style={{background:'linear-gradient(135deg,rgba(48,209,88,0.08),rgba(10,132,255,0.08))',border:'1px solid rgba(48,209,88,0.25)',borderRadius:16,padding:'24px 28px',marginBottom:20}}>
+          <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:14}}>
+            <div style={{width:8,height:8,borderRadius:'50%',background:'var(--green)',boxShadow:'0 0 8px var(--green)'}} />
+            <span style={{fontSize:11,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--green)'}}>Final Investment Decision</span>
+            <span style={{fontSize:11,color:'var(--text-tertiary)',marginLeft:'auto'}}>portfolio-manager</span>
+          </div>
+          <div style={{fontSize:15,color:'var(--text)',lineHeight:1.7,whiteSpace:'pre-wrap',wordBreak:'break-word'}}>
+            {(finalMsg.content || '').replace(/\\n/g, '\n')}
+          </div>
+        </div>
+      )}
+      <Members members={members} selectedMemberKey={selectedMemberKey} onSelectMember={handleSelectMember} agentCfg={agentCfg} />
+      <Messages
+        messages={messages}
+        members={members}
+        selectedMemberKey={selectedMemberKey}
+        selectedMode={selectedMode}
+        onChangeMode={setSelectedMode}
+        onClearMember={() => {
+          setSelectedMemberKey('');
+          setSelectedMode('all');
+        }}
+      />
+      <Kanban tasks={tasks} agentCfg={agentCfg} />
+    </div>
+  );
+}
+
+const NAV_BTN = {
+  display:'inline-flex', alignItems:'center', gap:5, fontSize:12, fontWeight:600,
+  borderRadius:20, padding:'5px 14px', cursor:'pointer', transition:'all 0.15s',
+  border:'1px solid rgba(255,255,255,0.1)', background:'rgba(255,255,255,0.05)',
+  color:'rgba(255,255,255,0.5)', textDecoration:'none', letterSpacing:'0.01em',
+};
+
+function TelemetryWindowButton({ team }) {
+  const winRef = useRef(null);
+  const [telemOpen, setTelemOpen] = useState(false);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const w = winRef.current;
+      setTelemOpen(!!(w && !w.closed));
+    }, 400);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!team) return;
+    const w = winRef.current;
+    if (!w || w.closed) return;
+    try {
+      w.location.href = '/telemetry.html?team=' + encodeURIComponent(team);
+    } catch (e) {}
+  }, [team]);
+
+  function toggleTelemetry() {
+    if (!team) { alert('Select a team first.'); return; }
+    const w = winRef.current;
+    if (w && !w.closed) {
+      try { w.close(); } catch (e) {}
+      // Keep the window ref so the polling interval can detect whether it
+      // actually closed. Otherwise we can desync (UI says closed but window
+      // is still open).
+      setTelemOpen(false);
+      // Return focus to the main window so the next click works immediately.
+      setTimeout(() => { try { window.focus(); } catch (e) {} }, 0);
+      return;
+    }
+    const url = '/telemetry.html?team=' + encodeURIComponent(team);
+    const name = 'clawTelemetry';
+    const feat = [
+      'popup=yes',
+      'width=700',
+      'height=680',
+      'left=120',
+      'top=80',
+      'focus=no',
+      'menubar=no',
+      'toolbar=no',
+      'location=no',
+      'status=no',
+      'scrollbars=yes',
+      'resizable=yes',
+    ].join(',');
+    winRef.current = window.open(url, name, feat);
+    if (!winRef.current) {
+      alert('Pop-up blocked — allow pop-ups for this board origin.');
+      return;
+    }
+    setTelemOpen(true);
+    // Some browsers focus the newly opened window automatically; send focus
+    // back to the main tab so you don't have to click the board again.
+    setTimeout(() => {
+      try { winRef.current && winRef.current.blur && winRef.current.blur(); } catch (e) {}
+      try { window.focus(); } catch (e) {}
+    }, 0);
+  }
+
+  return (
+    <button type="button" onClick={toggleTelemetry} style={{
+      ...NAV_BTN,
+      color: telemOpen ? 'rgba(10,132,255,0.95)' : 'rgba(255,255,255,0.75)',
+      background: telemOpen ? 'rgba(10,132,255,0.12)' : 'rgba(255,255,255,0.06)',
+      border: telemOpen ? '1px solid rgba(10,132,255,0.35)' : '1px solid rgba(255,255,255,0.1)',
+    }}
+      onMouseOver={e=>{e.currentTarget.style.color='rgba(255,255,255,0.95)';e.currentTarget.style.borderColor='rgba(255,255,255,0.22)'}}
+      onMouseOut={e=>{
+        e.currentTarget.style.color=telemOpen?'rgba(10,132,255,0.95)':'rgba(255,255,255,0.75)';
+        e.currentTarget.style.borderColor=telemOpen?'rgba(10,132,255,0.35)':'rgba(255,255,255,0.1)';
+      }}>
+      {telemOpen ? '⌖ Hide telemetry' : '⌖ Telemetry'}
+    </button>
+  );
+}
+
+function StopButton() {
+  const [state, setState] = React.useState('idle');
+  async function stop() {
+    if (state === 'stopping') return;
+    setState('stopping');
+    try {
+      await fetch('/api/stop', { method: 'POST' });
+      setState('stopped');
+      setTimeout(() => setState('idle'), 3000);
+    } catch(e) {
+      setState('idle');
+    }
+  }
+  const isDone = state === 'stopped';
+  const label = state === 'stopping' ? 'Stopping…' : isDone ? '✓ Stopped' : '■ Stop';
+  const style = isDone
+    ? {...NAV_BTN, color:'rgba(48,209,88,0.8)', border:'1px solid rgba(48,209,88,0.2)', background:'rgba(48,209,88,0.07)'}
+    : {...NAV_BTN, color:'rgba(255,90,80,0.85)', border:'1px solid rgba(255,80,70,0.2)', background:'rgba(255,60,50,0.07)'};
+  return (
+    <button onClick={stop} style={style}
+      onMouseOver={e=>{e.currentTarget.style.color='rgba(255,255,255,0.9)';e.currentTarget.style.borderColor='rgba(255,255,255,0.22)'}}
+      onMouseOut={e=>{e.currentTarget.style.color=style.color;e.currentTarget.style.borderColor=style.border.replace('1px solid ','')}}>
+      {label}
+    </button>
+  );
+}
+
+function App() {
+  const [teams, setTeams] = useState([]);
+  const [current, setCurrent] = useState('');
+  const [data, setData] = useState(null);
+  const [connected, setConnected] = useState(false);
+  const [agentCfg, setAgentCfg] = useState({});
+  const evtRef = useRef(null);
+
+  useEffect(() => {
+    fetch('/api/overview').then(r => r.json()).then(list => {
+      setTeams(list);
+      if (list.length > 0) setCurrent(list[list.length - 1].name);
+    }).catch(() => {});
+    fetch('/api/config').then(r => r.json()).then(d => setAgentCfg(d.agents || d)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (evtRef.current) { evtRef.current.close(); evtRef.current = null; }
+    if (!current) { setData(null); setConnected(false); return; }
+
+    const src = new EventSource('/api/events/' + encodeURIComponent(current));
+    src.onmessage = e => {
+      const d = JSON.parse(e.data);
+      if (!d.error) { setData(d); setConnected(true); }
+    };
+    src.onerror = () => setConnected(false);
+    evtRef.current = src;
+    return () => src.close();
+  }, [current]);
+
+  return (
+    <>
+      <nav style={S.nav}>
+        <span style={S.navTitle}>ClawTeam</span>
+        <select style={S.select} value={current} onChange={e => setCurrent(e.target.value)}>
+          <option value="">Select Team</option>
+          {teams.map(t => (
+            <option key={t.name} value={t.name}>
+              {t.name}{t.description ? ` \u2014 ${t.description}` : ''}
+            </option>
+          ))}
+        </select>
+        <div style={{display:'flex',alignItems:'center',gap:8,marginLeft:'auto'}}>
+          <StopButton />
+          <a href="/launch" style={{...NAV_BTN, color:'rgba(48,209,88,0.85)', border:'1px solid rgba(48,209,88,0.2)', background:'rgba(48,209,88,0.07)'}}
+            onMouseOver={e=>{e.currentTarget.style.color='rgba(255,255,255,0.9)';e.currentTarget.style.borderColor='rgba(255,255,255,0.22)'}}
+            onMouseOut={e=>{e.currentTarget.style.color='rgba(48,209,88,0.85)';e.currentTarget.style.borderColor='rgba(48,209,88,0.2)'}}>
+            ▶ New Analysis
+          </a>
+          <a href="/config" style={NAV_BTN}
+            onMouseOver={e=>{e.currentTarget.style.color='rgba(255,255,255,0.9)';e.currentTarget.style.borderColor='rgba(255,255,255,0.22)'}}
+            onMouseOut={e=>{e.currentTarget.style.color='rgba(255,255,255,0.5)';e.currentTarget.style.borderColor='rgba(255,255,255,0.1)'}}>
+            ⚙ Model Config
+          </a>
+          <TelemetryWindowButton team={current} />
+          <div style={{width:1,height:18,background:'rgba(255,255,255,0.1)',margin:'0 4px'}} />
+          <div style={S.statusDot(connected)} />
+          <span style={S.statusText}>{connected ? 'Live' : 'Disconnected'}</span>
+        </div>
+      </nav>
+      {data ? <Dashboard data={data} agentCfg={agentCfg} /> : (
+        <div style={{...S.container, textAlign:'center', paddingTop:120}}>
+          <div style={{fontSize:48, fontWeight:700, letterSpacing:'-0.04em', color:'var(--text)'}}>
+            ClawTeam
+          </div>
+          <div style={{fontSize:15, color:'var(--text-tertiary)', marginTop:8}}>
+            Select a team to get started
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

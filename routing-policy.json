@@ -1,0 +1,17 @@
+{
+  "sticky_team_local": true,
+  "local_endpoints": [
+    {
+      "host": "http://localhost:11434",
+      "models": [
+        "qwen2.5:14b",
+        "qwen2.5:7b",
+        "llama3.1:8b"
+      ]
+    }
+  ],
+  "fallback": {
+    "base_url": "http://localhost:11434/v1",
+    "model": "qwen2.5:7b"
+  }
+}

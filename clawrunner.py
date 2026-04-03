@@ -19,6 +19,13 @@ Environment variables:
     CLAWRUNNER_MAX_EMPTY_INBOX_STREAK  Exit after N consecutive empty inbox polls (risk-manager / portfolio-manager); default 40
     CLAWRUNNER_MAX_RUN_WALL_SEC  If >0, hard cap on wall-clock run time (seconds)
     CLAWRUNNER_BASH_RETRIES  Retries for transient run_bash failures (default 2)
+    CLAWRUNNER_STICKY_DIR    Directory for per-team sticky local routing cache (default /tmp)
+    CLAWRUNNER_STICKY_RESET  Set to 1 to discard sticky cache and re-pick a local host
+
+    Local routing: routing-policy.json (next to this script) lists LAN Ollama hosts in order.
+    For agents with provider ollama and manual != true, the whole team shares one chosen
+    (base_url, model) per CLAWTEAM_TEAM_NAME. Pin a host with agent-models.json:
+      "manual": true, "base_url": "http://192.168.1.50:11434/v1", "model": "..."
 
 Direct usage:
     python3 clawrunner.py "Analyze NVDA and send signal to risk-manager"
@@ -37,6 +44,11 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # Windows: best-effort without file lock
+
 # Analyst roles that must inbox-send SIGNAL before DONE
 _ANALYST_AGENTS = frozenset({
     "buffett-analyst",
@@ -48,30 +60,212 @@ _ANALYST_AGENTS = frozenset({
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
 def _load_agent_model_config() -> dict:
     """Read agent-models.json from the same directory as this script, if present."""
-    cfg_path = os.path.join(os.path.dirname(__file__), "agent-models.json")
+    cfg_path = os.path.join(_SCRIPT_DIR, "agent-models.json")
     try:
         with open(cfg_path) as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 
-_agent_cfg = _load_agent_model_config().get(
-    os.environ.get("CLAWTEAM_AGENT_NAME", ""), {}
-)
 
-BASE_URL  = _agent_cfg.get("base_url") or os.environ.get("CLAWRUNNER_BASE_URL", "https://api.openai.com/v1")
-BASE_URL  = BASE_URL.rstrip("/")
-MODEL     = _agent_cfg.get("model") or os.environ.get("CLAWRUNNER_MODEL", "gpt-4o-mini")
-API_KEY   = os.environ.get("OPENAI_API_KEY", "")
+def _load_routing_policy() -> dict:
+    p = os.path.join(_SCRIPT_DIR, "routing-policy.json")
+    try:
+        with open(p) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {"sticky_team_local": True, "local_endpoints": [], "fallback": {}}
+
+
+def _ollama_tag_names(host_base: str) -> list[str]:
+    """host_base like http://127.0.0.1:11434 — no /v1."""
+    h = host_base.rstrip("/")
+    url = f"{h}/api/tags"
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode())
+        return [m.get("name", "") for m in data.get("models", [])]
+    except Exception:
+        return []
+
+
+def _tag_matches_wanted(tag: str, wanted: str) -> bool:
+    t = tag.strip().lower()
+    w = wanted.strip().lower()
+    if not t or not w:
+        return False
+    if t == w:
+        return True
+    if t.startswith(w + ":"):
+        return True
+    return t.split(":")[0] == w.split(":")[0]
+
+
+def _pick_model_on_host(priority: list[str], tags: list[str]) -> str | None:
+    for want in priority:
+        for tag in tags:
+            if _tag_matches_wanted(tag, want):
+                return want
+    return None
+
+
+def _sticky_local_cache_path(team: str) -> str:
+    safe = team.replace("/", "_").replace("..", "_") or "unknown"
+    base = os.environ.get("CLAWRUNNER_STICKY_DIR", "/tmp")
+    return os.path.join(base, f"clawrunner-sticky-local-{safe}.json")
+
+
+def _resolve_sticky_team_local(team: str, policy: dict) -> tuple[str, str]:
+    """One local base_url + model per team; shared across agents via cache file."""
+    if os.environ.get("CLAWRUNNER_STICKY_RESET", "").strip() in ("1", "true", "yes"):
+        try:
+            os.remove(_sticky_local_cache_path(team))
+        except OSError:
+            pass
+
+    path = _sticky_local_cache_path(team)
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        bu, m = data.get("base_url", ""), data.get("model", "")
+        if bu and m:
+            return bu.rstrip("/"), m
+    except (FileNotFoundError, json.JSONDecodeError, TypeError):
+        pass
+
+    lock_path = path + ".lock"
+    lock_f = open(lock_path, "a")
+    try:
+        if fcntl:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            bu, m = data.get("base_url", ""), data.get("model", "")
+            if bu and m:
+                return bu.rstrip("/"), m
+        except (FileNotFoundError, json.JSONDecodeError, TypeError):
+            pass
+
+        fb = policy.get("fallback") or {}
+        fb_url = (fb.get("base_url") or "http://localhost:11434/v1").rstrip("/")
+        fb_model = fb.get("model") or "qwen2.5:7b"
+
+        for ep in policy.get("local_endpoints") or []:
+            raw = (ep.get("host") or "").strip()
+            if not raw:
+                continue
+            if not raw.startswith("http"):
+                raw = "http://" + raw
+            host = raw.rstrip("/")
+            if host.endswith("/v1"):
+                host = host[:-3]
+            tags = _ollama_tag_names(host)
+            if not tags:
+                continue
+            want = ep.get("models") or []
+            picked = _pick_model_on_host(want, tags)
+            if picked:
+                base_url = (host + "/v1").rstrip("/")
+                payload = {"base_url": base_url, "model": picked, "host": host}
+                tmp = path + ".tmp"
+                with open(tmp, "w") as tf:
+                    json.dump(payload, tf)
+                os.replace(tmp, path)
+                return base_url, picked
+
+        payload = {"base_url": fb_url, "model": fb_model, "host": "", "fallback": True}
+        tmp = path + ".tmp"
+        with open(tmp, "w") as tf:
+            json.dump(payload, tf)
+        os.replace(tmp, path)
+        return fb_url, fb_model
+    finally:
+        if fcntl:
+            try:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        lock_f.close()
+
+
+def _is_cloud_agent_config(cfg: dict) -> bool:
+    prov = (cfg.get("provider") or "").lower()
+    if prov == "openai":
+        return True
+    bu = (cfg.get("base_url") or "").lower()
+    return "api.openai.com" in bu or "openai.com" in bu
+
+
+def _is_ollama_agent_config(cfg: dict) -> bool:
+    if (cfg.get("provider") or "").lower() == "ollama":
+        return True
+    bu = (cfg.get("base_url") or "").lower()
+    if not bu or "api.openai.com" in bu:
+        return False
+    return "localhost:11434" in bu or "127.0.0.1:11434" in bu or ":11434" in bu
+
+
+def _is_local_llm_base(url: str) -> bool:
+    u = url.lower()
+    return "localhost" in u or "127.0.0.1" in u or ":11434" in u
+
+
+def _resolve_effective_model() -> tuple[str, str]:
+    """Return (base_url, model) after sticky team-local and manual overrides."""
+    agent_name = os.environ.get("CLAWTEAM_AGENT_NAME", "")
+    team_name = os.environ.get("CLAWTEAM_TEAM_NAME", "team")
+    cfg = _load_agent_model_config().get(agent_name, {})
+    policy = _load_routing_policy()
+
+    env_base = (os.environ.get("CLAWRUNNER_BASE_URL") or "").strip().rstrip("/")
+    env_model = (os.environ.get("CLAWRUNNER_MODEL") or "").strip()
+
+    if env_base and env_model:
+        return env_base, env_model
+
+    manual = cfg.get("manual") is True
+    cfg_base = (cfg.get("base_url") or "").strip().rstrip("/")
+    cfg_model = (cfg.get("model") or "").strip()
+
+    if _is_cloud_agent_config(cfg):
+        return (
+            cfg_base or "https://api.openai.com/v1",
+            cfg_model or "gpt-4o-mini",
+        )
+
+    if _is_ollama_agent_config(cfg):
+        if manual and cfg_base and cfg_model:
+            return cfg_base, cfg_model
+        if policy.get("sticky_team_local", True) and team_name:
+            return _resolve_sticky_team_local(team_name, policy)
+        return (
+            cfg_base or "http://localhost:11434/v1",
+            cfg_model or "qwen2.5:7b",
+        )
+
+    return (
+        cfg_base or os.environ.get("CLAWRUNNER_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
+        cfg_model or os.environ.get("CLAWRUNNER_MODEL", "gpt-4o-mini"),
+    )
+
+
+BASE_URL, MODEL = _resolve_effective_model()
+BASE_URL = BASE_URL.rstrip("/")
+API_KEY = os.environ.get("OPENAI_API_KEY", "")
 MAX_TURNS = int(os.environ.get("CLAWRUNNER_TURNS", "40"))
-VERBOSE   = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
+VERBOSE = os.environ.get("CLAWRUNNER_VERBOSE", "0") == "1"
 
 # ── System prompt ─────────────────────────────────────────────────────────────
 
 _AGENT_NAME = os.environ.get("CLAWTEAM_AGENT_NAME", "agent")
-_TEAM_NAME  = os.environ.get("CLAWTEAM_TEAM_NAME", "team")
+_TEAM_NAME = os.environ.get("CLAWTEAM_TEAM_NAME", "team")
 _AGENT_TYPE = os.environ.get("CLAWTEAM_AGENT_TYPE", "general-purpose")
 
 _COMMON_RULES = """
@@ -370,7 +564,7 @@ def llm_chat(messages: list[dict]) -> tuple[dict[str, Any], dict]:
             telem = {
                 "model": MODEL,
                 "base_url": BASE_URL,
-                "provider": "local" if "localhost" in BASE_URL or "127.0.0.1" in BASE_URL else "cloud",
+                "provider": "local" if _is_local_llm_base(BASE_URL) else "cloud",
                 "prompt_tokens": usage.get("prompt_tokens", 0),
                 "completion_tokens": completion_tokens,
                 "latency_s": round(latency, 3),
@@ -470,7 +664,7 @@ def run(initial_prompt: str) -> None:
         summary = {
             "agent": agent_name, "team": team_name,
             "model": MODEL, "base_url": BASE_URL,
-            "provider": "local" if "localhost" in BASE_URL or "127.0.0.1" in BASE_URL else "cloud",
+            "provider": "local" if _is_local_llm_base(BASE_URL) else "cloud",
             "turns": telem_turns,
             "totals": {
                 "prompt_tokens": sum(t["prompt_tokens"] for t in telem_turns),

@@ -4,6 +4,7 @@ board_server.py — ClawTeam board + per-agent model config UI, combined.
 
 Drop-in replacement for `clawteam board serve --port 8080`.
 Adds a "Model Config" button to the board header that opens /config.
+Serves board_static/index.html and telemetry.html when present (telemetry in a movable pop-out).
 
 Usage:
     python3 board_server.py [--port 8080] [--team <name>]
@@ -25,8 +26,10 @@ from http.server import ThreadingHTTPServer
 
 # ── Paths & constants ──────────────────────────────────────────────────────────
 
-HERE        = Path(__file__).parent
-CONFIG_FILE = HERE / "agent-models.json"
+HERE            = Path(__file__).parent
+BOARD_STATIC_DIR = HERE / "board_static"
+CONFIG_FILE     = HERE / "agent-models.json"
+ROUTING_POLICY_FILE = HERE / "routing-policy.json"
 OLLAMA_URL  = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 
 CLOUD_MODELS = [
@@ -53,6 +56,14 @@ DEFAULT_CONFIG = {a["name"]: {
     "provider": "openai",
 } for a in AGENTS}
 
+DEFAULT_ROUTING_POLICY = {
+    "sticky_team_local": True,
+    "local_endpoints": [
+        {"host": "http://localhost:11434", "models": ["qwen2.5:14b", "qwen2.5:7b", "llama3.1:8b"]},
+    ],
+    "fallback": {"base_url": "http://localhost:11434/v1", "model": "qwen2.5:7b"},
+}
+
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 def fetch_ollama_models():
@@ -77,6 +88,58 @@ def read_config():
 def write_config(cfg):
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
 
+
+def _normalize_routing(data: dict) -> dict:
+    """Merge user routing dict onto defaults; drop UI-only keys."""
+    base = json.loads(json.dumps(DEFAULT_ROUTING_POLICY))
+    if not isinstance(data, dict):
+        return base
+    base["sticky_team_local"] = bool(data.get("sticky_team_local", base["sticky_team_local"]))
+    eps = data.get("local_endpoints")
+    if isinstance(eps, list):
+        norm = []
+        for e in eps:
+            if not isinstance(e, dict):
+                continue
+            host = str(e.get("host", "")).strip()
+            models = e.get("models") or []
+            if isinstance(models, str):
+                models = [x.strip() for x in models.split(",") if x.strip()]
+            elif isinstance(models, list):
+                models = [str(x).strip() for x in models if str(x).strip()]
+            else:
+                models = []
+            norm.append({"host": host, "models": models})
+        norm = [e for e in norm if e["host"]]
+        if not norm:
+            norm = json.loads(json.dumps(DEFAULT_ROUTING_POLICY["local_endpoints"]))
+        base["local_endpoints"] = norm
+    fb = data.get("fallback")
+    if isinstance(fb, dict):
+        base["fallback"] = {
+            "base_url": str(fb.get("base_url") or base["fallback"]["base_url"]).strip(),
+            "model": str(fb.get("model") or base["fallback"]["model"]).strip(),
+        }
+    return base
+
+
+def read_routing_policy() -> dict:
+    if ROUTING_POLICY_FILE.is_file():
+        try:
+            loaded = json.loads(ROUTING_POLICY_FILE.read_text())
+            return _normalize_routing(loaded)
+        except Exception:
+            pass
+    return json.loads(json.dumps(DEFAULT_ROUTING_POLICY))
+
+
+def write_routing_policy(data: dict) -> None:
+    ROUTING_POLICY_FILE.write_text(json.dumps(_normalize_routing(data), indent=2))
+
+
+def read_config_bundle() -> dict:
+    return {"agents": read_config(), "routing": read_routing_policy()}
+
 # ── Config page HTML ───────────────────────────────────────────────────────────
 
 CONFIG_PAGE = r"""<!DOCTYPE html>
@@ -84,7 +147,7 @@ CONFIG_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Model Config — ClawTeam</title>
+<title>Model &amp; routing — ClawTeam</title>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -246,6 +309,73 @@ CONFIG_PAGE = r"""<!DOCTYPE html>
                border: 1px solid rgba(16,185,129,0.3); }
   .toast.err { background: rgba(239,68,68,0.15); color: #fca5a5;
                border: 1px solid rgba(239,68,68,0.3); }
+
+  .routing-wrap {
+    max-width: 900px; margin-bottom: 28px; padding: 22px 22px 20px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px;
+  }
+  .routing-h2 {
+    font-size: 17px; font-weight: 600; letter-spacing: -0.01em;
+    margin-bottom: 8px; color: #e0e7ff;
+  }
+  .routing-lead {
+    font-size: 12px; color: var(--text-ter); line-height: 1.55;
+    margin-bottom: 16px; max-width: 820px;
+  }
+  .routing-lead code { font-size: 11px; color: var(--text-sec); }
+  .check-line {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; color: var(--text-sec); cursor: pointer;
+    margin-bottom: 14px; user-select: none;
+  }
+  .check-line input { accent-color: var(--accent); cursor: pointer; }
+  .routing-section-label {
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.6px; color: var(--text-ter); margin-bottom: 8px;
+  }
+  .routing-row {
+    display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(200px, 1.4fr) auto;
+    gap: 10px; align-items: center; margin-bottom: 8px;
+  }
+  .routing-row input {
+    background: rgba(0,0,0,0.4); border: 1px solid var(--border);
+    border-radius: 8px; color: var(--text);
+    font-family: ui-monospace, 'SF Mono', monospace; font-size: 12px;
+    padding: 8px 10px; width: 100%; outline: none; transition: border-color 0.12s;
+  }
+  .routing-row input:focus { border-color: var(--accent); }
+  .fallback-grid {
+    display: grid; grid-template-columns: minmax(200px, 2fr) minmax(120px, 1fr);
+    gap: 10px; max-width: 720px;
+  }
+  .fallback-grid input {
+    background: rgba(0,0,0,0.4); border: 1px solid var(--border);
+    border-radius: 8px; color: var(--text);
+    font-family: ui-monospace, 'SF Mono', monospace; font-size: 12px;
+    padding: 8px 10px; width: 100%; outline: none;
+  }
+  .fallback-grid input:focus { border-color: var(--accent); }
+  .btn-small {
+    padding: 6px 14px; font-size: 12px; margin-top: 4px;
+  }
+  .manual-line {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: var(--text-sec); margin: 8px 0 6px;
+    user-select: none; cursor: pointer;
+  }
+  .manual-line input { accent-color: var(--accent); cursor: pointer; }
+  .base-url-in {
+    width: 100%; max-width: 420px;
+    background: rgba(0,0,0,0.4); border: 1px solid var(--border);
+    border-radius: 8px; color: var(--text);
+    font-family: ui-monospace, 'SF Mono', monospace; font-size: 12px;
+    padding: 8px 10px; margin-bottom: 8px; outline: none;
+  }
+  .base-url-in:focus { border-color: var(--accent); }
+  .hint-local {
+    font-size: 10px; color: var(--text-ter); margin-top: 4px; line-height: 1.4;
+  }
 </style>
 </head>
 <body>
@@ -256,12 +386,26 @@ CONFIG_PAGE = r"""<!DOCTYPE html>
 
 <a class="back" href="/">← Back to Board</a>
 
-<h1>Model Configuration</h1>
-<p class="subtitle">Assign cloud or local models per agent. Saved to <code>agent-models.json</code> — picked up on next team launch.</p>
+<h1>Model &amp; routing</h1>
+<p class="subtitle">Per-agent cloud/local models, <strong>team local routing</strong> (LAN host order + sticky), and optional <strong>manual host</strong> per agent. Saves <code>agent-models.json</code> + <code>routing-policy.json</code> — next launch picks them up.</p>
 
 <div class="ollama-pill">
   <div class="dot" id="odot"></div>
   <span id="otext">Checking Ollama...</span>
+</div>
+
+<div class="routing-wrap">
+  <h2 class="routing-h2">Local routing (team)</h2>
+  <p class="routing-lead">For agents set to <strong>Local</strong> without <em>Manual host</em>, the whole team shares one Ollama URL and model: hosts below are tried in order, and the first reachable host that has a listed model wins. To force a new pick after changing this list, clear the sticky file or set <code>CLAWRUNNER_STICKY_RESET=1</code> before launch.</p>
+  <label class="check-line"><input type="checkbox" id="stickyTeamCb" onchange="setStickyTeam(this.checked)"> One local host per team (sticky)</label>
+  <div class="routing-section-label">Ollama hosts (priority order)</div>
+  <div id="epRows"></div>
+  <button type="button" class="btn-secondary btn-small" onclick="addEndpoint()">+ Add host</button>
+  <div class="routing-section-label" style="margin-top:18px">Fallback (no host matched)</div>
+  <div class="fallback-grid">
+    <input type="text" id="fbBase" placeholder="http://localhost:11434/v1">
+    <input type="text" id="fbModel" placeholder="model name">
+  </div>
 </div>
 
 <table>
@@ -285,10 +429,19 @@ const CLOUD = __CLOUD_MODELS__;
 const AGENTS = __AGENTS__;
 const DEFAULT_CFG = __DEFAULT_CFG__;
 const OLLAMA_BASE = __OLLAMA_BASE__;
+const DEF_R = __DEFAULT_ROUTING__;
 
 let cfg = {};
+let routing = {};
 let localModels = [];
 let ollamaOk = false;
+
+function escAttr(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
+}
 
 async function init() {
   const [mr, cr] = await Promise.all([fetch("/api/models"), fetch("/api/config")]);
@@ -296,7 +449,13 @@ async function init() {
   const cd = await cr.json();
   localModels = md.local;
   ollamaOk = md.ollama_online;
-  cfg = cd;
+  if (cd.agents) {
+    cfg = cd.agents;
+    routing = cd.routing ? JSON.parse(JSON.stringify(cd.routing)) : JSON.parse(JSON.stringify(DEF_R));
+  } else {
+    cfg = cd;
+    routing = JSON.parse(JSON.stringify(DEF_R));
+  }
 
   document.getElementById("odot").className = "dot " + (ollamaOk ? "green" : "red");
   document.getElementById("otext").textContent = ollamaOk
@@ -306,7 +465,57 @@ async function init() {
   render();
 }
 
+function setStickyTeam(v) { routing.sticky_team_local = v; }
+
+function readFallbackFromDom() {
+  const fb = DEF_R.fallback || { base_url: "http://localhost:11434/v1", model: "qwen2.5:7b" };
+  routing.fallback = {
+    base_url: document.getElementById("fbBase").value.trim() || fb.base_url,
+    model: document.getElementById("fbModel").value.trim() || fb.model,
+  };
+}
+
+function renderEndpoints() {
+  const wrap = document.getElementById("epRows");
+  const eps = routing.local_endpoints || [];
+  wrap.innerHTML = eps.map((ep, i) => `
+    <div class="routing-row">
+      <input type="text" value="${escAttr(ep.host || "")}" placeholder="http://host:11434"
+        onchange="setEpHost(${i}, this.value)">
+      <input type="text" value="${escAttr((ep.models || []).join(", "))}" placeholder="model_a, model_b"
+        onchange="setEpModels(${i}, this.value)">
+      <button type="button" class="btn-secondary btn-small" onclick="removeEndpoint(${i})">Remove</button>
+    </div>
+  `).join("");
+  document.getElementById("stickyTeamCb").checked = !!routing.sticky_team_local;
+  const f = routing.fallback || DEF_R.fallback;
+  document.getElementById("fbBase").value = f.base_url || "";
+  document.getElementById("fbModel").value = f.model || "";
+}
+
+function setEpHost(i, v) {
+  if (!routing.local_endpoints[i]) return;
+  routing.local_endpoints[i].host = v.trim();
+}
+
+function setEpModels(i, v) {
+  if (!routing.local_endpoints[i]) return;
+  routing.local_endpoints[i].models = v.split(",").map(s => s.trim()).filter(Boolean);
+}
+
+function removeEndpoint(i) {
+  routing.local_endpoints.splice(i, 1);
+  render();
+}
+
+function addEndpoint() {
+  routing.local_endpoints = routing.local_endpoints || [];
+  routing.local_endpoints.push({ host: "http://localhost:11434", models: [] });
+  render();
+}
+
 function render() {
+  renderEndpoints();
   const tb = document.getElementById("tbody");
   tb.innerHTML = AGENTS.map(a => {
     const ac = cfg[a.name] || DEFAULT_CFG[a.name];
@@ -339,12 +548,25 @@ function renderSelect(name, ac, p) {
     return `<select onchange="setModel('${name}',this.value)">${opts}</select>
             <div class="endpoint cloud">api.openai.com/v1</div>`;
   }
+  const manual = ac.manual === true;
   const opts = localModels.length
     ? localModels.map(m => `<option value="${m}" ${ac.model===m?"selected":""}>${m}</option>`).join("")
     : `<option disabled>No local models</option>`;
-  const ep = OLLAMA_BASE.replace(/^https?:\/\//, "");
-  return `<select onchange="setModel('${name}',this.value)">${opts}</select>
-          <div class="endpoint local">${ep}</div>`;
+  const bu = ac.base_url || OLLAMA_BASE;
+  const manualBlock = manual
+    ? `<input type="text" class="base-url-in" value="${escAttr(bu)}"
+         placeholder="http://192.168.1.50:11434/v1"
+         onchange="setBaseUrl('${name}', this.value)">`
+    : "";
+  const hint = manual
+    ? `<div class="hint-local">Uses this base URL and model (ignores team routing above).</div>`
+    : `<div class="hint-local">Uses <strong>Local routing</strong> above — one shared host + model per team when sticky is on.</div>`;
+  return `
+    <label class="manual-line"><input type="checkbox" ${manual ? "checked" : ""}
+      onchange="toggleManual('${name}', this.checked)"> Manual host (override team routing)</label>
+    ${manualBlock}
+    <select onchange="setModel('${name}',this.value)">${opts}</select>
+    ${hint}`;
 }
 
 function setProvider(name, p) {
@@ -356,19 +578,45 @@ function setProvider(name, p) {
   render();
 }
 
+function toggleManual(name, on) {
+  const c = cfg[name];
+  if (!c || c.provider !== "ollama") return;
+  if (on) {
+    c.manual = true;
+    if (!c.base_url) c.base_url = OLLAMA_BASE;
+  } else {
+    delete c.manual;
+    c.base_url = OLLAMA_BASE;
+  }
+  render();
+}
+
+function setBaseUrl(name, url) {
+  const c = cfg[name];
+  if (!c) return;
+  let u = url.trim();
+  if (u && !u.endsWith("/v1")) u = u.replace(/\/+$/, "") + "/v1";
+  c.base_url = u || OLLAMA_BASE;
+}
+
 function setModel(name, model) { cfg[name].model = model; }
 
 async function save() {
+  readFallbackFromDom();
   const r = await fetch("/api/config", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(cfg),
+    body: JSON.stringify({ agents: cfg, routing: routing }),
   });
   const d = await r.json();
   toast(d.ok ? "Config saved" : "Error: " + d.error, d.ok ? "ok" : "err");
 }
 
-function resetDefaults() { cfg = JSON.parse(JSON.stringify(DEFAULT_CFG)); render(); }
+function resetDefaults() {
+  cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
+  routing = JSON.parse(JSON.stringify(DEF_R));
+  render();
+}
 
 function toast(msg, type) {
   const t = document.getElementById("toast");
@@ -524,8 +772,30 @@ function setStatus(msg, cls) {
 
 class ExtendedBoardHandler(BoardHandler):
 
+    def _serve_board_html(self, file_path: Path) -> None:
+        if not file_path.is_file():
+            self.send_error(404, "Not found")
+            return
+        body = file_path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         path = self.path.split("?")[0]
+
+        if path in ("/", "/index.html"):
+            idx = BOARD_STATIC_DIR / "index.html"
+            if idx.is_file():
+                self._serve_board_html(idx)
+                return
+        elif path == "/telemetry.html":
+            telem = BOARD_STATIC_DIR / "telemetry.html"
+            if telem.is_file():
+                self._serve_board_html(telem)
+                return
 
         if path.startswith("/api/telemetry/"):
             team = path[len("/api/telemetry/"):]
@@ -619,6 +889,8 @@ class ExtendedBoardHandler(BoardHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
             self.end_headers()
             self.wfile.write(body)
 
@@ -629,11 +901,14 @@ class ExtendedBoardHandler(BoardHandler):
                 .replace("__AGENTS__", json.dumps(AGENTS))
                 .replace("__DEFAULT_CFG__", json.dumps(DEFAULT_CONFIG))
                 .replace("__OLLAMA_BASE__", json.dumps(f"{OLLAMA_URL}/v1"))
+                .replace("__DEFAULT_ROUTING__", json.dumps(DEFAULT_ROUTING_POLICY))
             )
             body = page.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
             self.end_headers()
             self.wfile.write(body)
 
@@ -646,7 +921,7 @@ class ExtendedBoardHandler(BoardHandler):
             })
 
         elif path == "/api/config":
-            self._serve_json(read_config())
+            self._serve_json(read_config_bundle())
 
         else:
             super().do_GET()
@@ -714,7 +989,13 @@ class ExtendedBoardHandler(BoardHandler):
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length)
             try:
-                write_config(json.loads(body))
+                data = json.loads(body)
+                if isinstance(data, dict) and "agents" in data:
+                    write_config(data["agents"])
+                    if "routing" in data:
+                        write_routing_policy(data["routing"])
+                else:
+                    write_config(data)
                 self._serve_json({"ok": True})
             except Exception as e:
                 self._serve_json({"ok": False, "error": str(e)}, 400)
@@ -750,6 +1031,7 @@ if __name__ == "__main__":
     print(f"Board + Config UI → http://localhost:{args.port}")
     print(f"Model config      → http://localhost:{args.port}/config")
     print(f"Config file       → {CONFIG_FILE}")
+    print(f"Routing policy    → {ROUTING_POLICY_FILE}")
     print("Ctrl+C to stop")
     try:
         server.serve_forever()

@@ -25,12 +25,12 @@
     "provider": "ollama"
   },
   "technical-analyst": {
-    "model": "qwen2.5:7b",
+    "model": "llama3.1:8b",
     "base_url": "http://localhost:11434/v1",
     "provider": "ollama"
   },
   "sentiment-analyst": {
-    "model": "qwen2.5:7b",
+    "model": "llama3.1:8b",
     "base_url": "http://localhost:11434/v1",
     "provider": "ollama"
   }

@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Telemetry — ClawTeam</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #000000;
+    --text: #f5f5f7;
+    --text-secondary: #86868b;
+    --text-tertiary: #6e6e73;
+    --border: rgba(255,255,255,0.08);
+    --green: #10b981;
+    --blue: #93c5fd;
+    --mint: #6ee7b7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  #panel {
+    position: fixed;
+    z-index: 10;
+    left: 12px;
+    top: 12px;
+    bottom: 12px;
+    width: min(660px, calc(100vw - 24px));
+    overflow: auto;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.55);
+  }
+  #dragHandle {
+    cursor: grab;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    background: rgba(0,0,0,0.35);
+    border-radius: 16px 16px 0 0;
+  }
+  #dragHandle:active { cursor: grabbing; }
+  #dragHandle .title {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-tertiary);
+  }
+  #dragHandle .team { font-size: 13px; font-weight: 600; color: var(--text); }
+  #dragHandle .hint { font-size: 10px; color: var(--text-tertiary); font-weight: 400; text-transform: none; letter-spacing: 0; }
+  #closeBtn {
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.06);
+    color: rgba(255,255,255,0.85);
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1;
+  }
+  #closeBtn:hover {
+    border-color: rgba(255,255,255,0.25);
+    background: rgba(255,255,255,0.10);
+  }
+  #body { padding: 18px 20px 22px; }
+  .empty { color: var(--text-tertiary); font-size: 13px; line-height: 1.5; }
+  .row-h {
+    display: grid;
+    grid-template-columns: 160px 52px 1fr 1fr 1fr 1fr 60px;
+    gap: 12px;
+    align-items: center;
+    padding-bottom: 8px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+  }
+  .row-h > div { text-align: right; }
+  .row-h > div:first-child { text-align: left; }
+  .row {
+    display: grid;
+    grid-template-columns: 160px 52px 1fr 1fr 1fr 1fr 60px;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+  .pill {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    text-align: center;
+  }
+  .pill-local { background: rgba(16,185,129,0.12); color: var(--mint); border: 1px solid rgba(16,185,129,0.25); }
+  .pill-cloud { background: rgba(59,130,246,0.12); color: var(--blue); border: 1px solid rgba(59,130,246,0.25); }
+  .num { text-align: right; font-weight: 600; color: var(--text-secondary); }
+  .num-strong { text-align: right; font-weight: 700; color: var(--text); }
+  .cards3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 10px;
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+  }
+  .card {
+    background: rgba(0,0,0,0.3);
+    border-radius: 10px;
+    padding: 12px 16px;
+  }
+  .card label {
+    display: block;
+    font-size: 10px;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 6px;
+  }
+  .card .val { font-size: 18px; font-weight: 700; }
+  .setup { padding: 32px 24px; max-width: 400px; margin: 0 auto; }
+  .setup input {
+    width: 100%;
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(255,255,255,0.05);
+    color: var(--text);
+    font-size: 14px;
+  }
+  .setup button {
+    margin-top: 12px;
+    padding: 10px 18px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(255,255,255,0.08);
+    color: var(--text);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .at-scale {
+    margin-top: 12px;
+    padding: 12px 16px;
+    background: rgba(16,185,129,0.05);
+    border: 1px solid rgba(16,185,129,0.12);
+    border-radius: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+</style>
+</head>
+<body>
+<div id="setup" class="setup" style="display:none">
+  <p class="empty">Open this page from the board (⌖ Telemetry) with a team selected, or enter a team name:</p>
+  <input type="text" id="teamInput" placeholder="e.g. hf-4559" autocomplete="off" />
+  <button type="button" id="loadBtn">Load telemetry</button>
+</div>
+
+<div id="panel" style="display:none">
+  <div id="dragHandle">
+    <div>
+      <div class="title">Token usage & cost</div>
+      <div class="team" id="teamLabel"></div>
+    </div>
+    <span class="hint">Drag to move</span>
+    <button type="button" id="closeBtn">Hide</button>
+  </div>
+  <div id="body"></div>
+</div>
+
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  let team = (params.get('team') || '').trim();
+
+  function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  function fmtCost(v) {
+    return v < 0.001 ? '$' + (v * 1000).toFixed(3) + 'm' : '$' + v.toFixed(4);
+  }
+  function fmtK(v) {
+    return v >= 1000 ? (v / 1000).toFixed(1) + 'K' : String(v);
+  }
+
+  const posKey = () => 'clawTelemetryPos:' + (team || '_');
+
+  function loadPos() {
+    try {
+      const raw = localStorage.getItem(posKey());
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
+
+  function savePos(left, top) {
+    try {
+      localStorage.setItem(posKey(), JSON.stringify({ left, top }));
+    } catch (e) {}
+  }
+
+  function applyPos(panel) {
+    const p = loadPos();
+    if (p && typeof p.left === 'number' && typeof p.top === 'number') {
+      panel.style.left = Math.max(8, p.left) + 'px';
+      panel.style.top = Math.max(8, p.top) + 'px';
+    } else {
+      panel.style.left = '12px';
+      panel.style.top = '12px';
+    }
+  }
+
+  function initDrag(panel, handle) {
+    let drag = false;
+    let ox, oy, sx, sy;
+    handle.addEventListener('mousedown', function (e) {
+      if (e.button !== 0) return;
+      drag = true;
+      ox = panel.offsetLeft;
+      oy = panel.offsetTop;
+      sx = e.clientX;
+      sy = e.clientY;
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!drag) return;
+      const nl = ox + e.clientX - sx;
+      const nt = oy + e.clientY - sy;
+      const maxL = Math.max(8, window.innerWidth - panel.offsetWidth - 8);
+      const maxT = Math.max(8, window.innerHeight - panel.offsetHeight - 8);
+      panel.style.left = Math.min(maxL, Math.max(8, nl)) + 'px';
+      panel.style.top = Math.min(maxT, Math.max(8, nt)) + 'px';
+    });
+    window.addEventListener('mouseup', function () {
+      if (!drag) return;
+      drag = false;
+      savePos(panel.offsetLeft, panel.offsetTop);
+    });
+  }
+
+  function initClose() {
+    const btn = document.getElementById('closeBtn');
+    if (!btn) return;
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      try { window.close(); } catch (err) {}
+      try { window.blur(); } catch (err) {}
+    });
+  }
+
+  function render(telem) {
+    const body = document.getElementById('body');
+    if (!telem || (!telem.by_model || !telem.by_model.length) && !(telem.totals && telem.totals.prompt_tokens)) {
+      body.innerHTML = '<p class="empty">No telemetry yet — data appears as agents run.</p>';
+      return;
+    }
+
+    const by_model = telem.by_model || [];
+    const totals = telem.totals || {};
+    let cloudTok = 0, localTok = 0;
+    by_model.forEach(function (m) {
+      const t = m.prompt_tokens + m.completion_tokens;
+      if (m.provider === 'local') localTok += t;
+      else cloudTok += t;
+    });
+    const totalTok = cloudTok + localTok;
+
+    let rows = '';
+    by_model.forEach(function (m) {
+      const tok = m.prompt_tokens + m.completion_tokens;
+      const isLocal = m.provider === 'local';
+      const accent = isLocal ? 'var(--mint)' : 'var(--blue)';
+      rows += '<div class="row">' +
+        '<div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(m.model) + '</div>' +
+        '<div class="pill ' + (isLocal ? 'pill-local' : 'pill-cloud') + '">' + (isLocal ? 'Local' : 'Cloud') + '</div>' +
+        '<div class="num">' + esc(fmtK(m.prompt_tokens)) + '</div>' +
+        '<div class="num">' + esc(fmtK(m.completion_tokens)) + '</div>' +
+        '<div class="num-strong">' + esc(fmtK(tok)) + '</div>' +
+        '<div class="num-strong" style="color:' + (isLocal ? accent : 'var(--text)') + '">' + (isLocal ? 'free' : esc(fmtCost(m.cost_usd))) + '</div>' +
+        '<div style="text-align:right;font-size:12px;color:var(--text-tertiary)">' + (m.avg_tps > 0 ? esc(String(m.avg_tps)) + ' t/s' : '—') + '</div>' +
+        '</div>';
+    });
+
+    let atScale = '';
+    if (totals.savings_usd > 0) {
+      const runs = [{ label: '10 runs/day', days: 10 }, { label: '50 runs/day', days: 50 }, { label: '500 runs/day', days: 500 }];
+      function fmtM(v) {
+        if (v >= 1) return '$' + v.toFixed(0) + '/mo';
+        if (v >= 0.01) return '$' + v.toFixed(2) + '/mo';
+        return '$' + (v * 100).toFixed(1) + '¢/mo';
+      }
+      atScale = '<div class="at-scale"><span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(16,185,129,0.6)">At scale</span>';
+      runs.forEach(function (r) {
+        const monthly = totals.savings_usd * r.days * 30;
+        atScale += '<div style="display:flex;align-items:center;gap:6px;background:rgba(0,0,0,0.25);border-radius:6px;padding:4px 10px">' +
+          '<span style="font-size:11px;color:var(--text-tertiary)">' + esc(r.label) + '</span>' +
+          '<span style="font-size:13px;font-weight:700;color:#10b981">' + esc(fmtM(monthly)) + '</span></div>';
+      });
+      atScale += '<span style="font-size:10px;color:var(--text-tertiary);margin-left:auto">vs all-cloud ' + esc(totals.cloud_equiv_model || '') + '</span></div>';
+    }
+
+    const savBlock = totals.savings_usd > 0
+      ? '<div style="display:flex;align-items:baseline;gap:8px"><div class="val" style="color:#10b981">' + esc(fmtCost(totals.savings_usd)) + '</div>' +
+        '<span style="font-size:12px;font-weight:700;color:#10b981;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.25);border-radius:4px;padding:1px 6px">' + esc(String(totals.savings_pct)) + '%</span></div>'
+      : '<div class="val" style="color:var(--text-tertiary)">—</div>';
+
+    body.innerHTML =
+      '<div style="font-size:10px;color:var(--text-tertiary);opacity:0.7;margin-bottom:14px">vs all-cloud (' + esc(totals.cloud_equiv_model || '') + ')</div>' +
+      '<div class="row-h"><div>Model</div><div></div><div>In (prompt)</div><div>Out</div><div>Total</div><div>Cost</div><div>Speed</div></div>' +
+      rows +
+      '<div class="cards3">' +
+      '<div class="card"><label>Total tokens</label><div class="val">' + esc(fmtK(totalTok)) + '</div></div>' +
+      '<div class="card"><label>Cloud tokens</label><div class="val" style="color:#93c5fd">' + esc(fmtK(cloudTok)) + '</div></div>' +
+      '<div class="card"><label>Local tokens</label><div class="val" style="color:#6ee7b7">' + esc(fmtK(localTok)) + '</div></div>' +
+      '</div>' +
+      '<div class="cards3" style="margin-top:10px;padding-top:0;border-top:none">' +
+      '<div class="card"><label>Actual cost</label><div class="val">' + esc(fmtCost(totals.actual_cost_usd)) + '</div></div>' +
+      '<div class="card"><label>Cloud equiv</label><div class="val" style="color:var(--text-secondary)">' + esc(fmtCost(totals.cloud_equiv_usd)) + '</div></div>' +
+      '<div class="card"><label>Saved with local</label>' + savBlock + '</div>' +
+      '</div>' +
+      atScale;
+  }
+
+  function poll() {
+    if (!team) return;
+    fetch('/api/telemetry/' + encodeURIComponent(team))
+      .then(function (r) { return r.json(); })
+      .then(render)
+      .catch(function () {
+        document.getElementById('body').innerHTML = '<p class="empty">Could not load telemetry.</p>';
+      });
+  }
+
+  function start() {
+    document.getElementById('setup').style.display = 'none';
+    document.getElementById('panel').style.display = 'block';
+    document.getElementById('teamLabel').textContent = team;
+    document.title = 'Telemetry — ' + team;
+    const panel = document.getElementById('panel');
+    applyPos(panel);
+    initDrag(panel, document.getElementById('dragHandle'));
+    initClose();
+    poll();
+    setInterval(poll, 4000);
+  }
+
+  if (!team) {
+    document.getElementById('setup').style.display = 'block';
+    document.getElementById('loadBtn').onclick = function () {
+      const v = (document.getElementById('teamInput').value || '').trim();
+      if (!v) return;
+      location.search = '?team=' + encodeURIComponent(v);
+    };
+    return;
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
