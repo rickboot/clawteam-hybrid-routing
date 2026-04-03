@@ -1,10 +1,10 @@
-# AiDaptiv Demo — AI Hedge Fund Multi-Agent System
+# ClawTeam Hybrid — AI Hedge Fund Multi-Agent System
 
 ## What This Is
 
 A 7-agent autonomous AI team that performs investment analysis on NVDA, MSFT, and AAPL — producing buy/sell/hold signals with reasoning. Each agent runs independently, coordinates via message inboxes, and produces structured outputs that flow to a risk-manager for consolidation.
 
-The demo was built to show how **Phison AiDaptiv** (NVMe-backed KV cache extension) enables larger local LLMs to run autonomous multi-agent workflows that would otherwise require cloud AI.
+The demo was built to show how larger local LLMs can run autonomous multi-agent workflows that would otherwise require cloud AI.
 
 ---
 
@@ -21,14 +21,14 @@ The multi-agent coordination framework. ClawTeam handles everything except infer
 
 ClawTeam is **model-agnostic**: it coordinates agents but does not do inference. It spawns agent processes and passes tasks/prompts as CLI arguments.
 
-### openclaw (Phison AI Gateway)
-OpenClaw is Phison's standalone AI gateway and agent platform — a separate product from AiDaptiv. It runs as a launchd service on port 18789 and provides its own agent runtime, channel integrations (Telegram, Discord, WhatsApp), and a web control UI.
+### openclaw (AI Gateway — not used)
+openclaw is a standalone AI gateway and agent platform. It runs as a launchd service on port 18789 and provides its own agent runtime, channel integrations (Telegram, Discord, WhatsApp), and a web control UI.
 
 **openclaw is not used in this demo.** It was stopped during development to free port 18789 for the ClawTeam board server.
 
 openclaw's `agent` command (`openclaw agent --session-id X --message "..."`) sends a single message to the gateway and returns one response. It is not designed to be an autonomous multi-turn subprocess agent runner — which is what ClawTeam's subprocess backend needs. ClawTeam agents must complete a full workflow (inbox check → task update → tool calls → send results → mark complete) across many turns. A one-shot command cannot do this.
 
-The intended AiDaptiv demo uses `clawrunner.py` talking directly to Ollama, not through openclaw.
+This demo uses `clawrunner.py` talking directly to Ollama (or OpenAI), not through openclaw.
 
 ### LiteLLM (early stage — now replaced)
 Initially used to bridge the protocol gap between Claude Code (Anthropic `/v1/messages` format) and Ollama (OpenAI `/v1/chat/completions` format). A proxy was configured on port 4000 routing `qwen2.5:7b` and `qwen2.5:14b` to Ollama.
@@ -119,7 +119,7 @@ ClawTeam was used **unmodified**. All adaptations were made externally:
 ### 1. clawrunner.py replaces the `claude` CLI
 ClawTeam spawns whatever executable is in the profile's `agent` field. We set:
 ```json
-"agent": "/Users/rickallen/code/openclaw-aidaptiv/clawrunner.py"
+"agent": "/path/to/clawrunner.py"
 ```
 The script is `chmod +x` with a `#!/usr/bin/env python3` shebang so ClawTeam's `validate_spawn_command` accepts it as a single executable path.
 
@@ -137,7 +137,7 @@ Added an `openai` profile that passes `OPENAI_API_KEY` and `CLAWRUNNER_MODEL` in
 ```
 
 ### 3. data_dir set to absolute path
-ClawTeam's `get_data_dir()` uses `Path(custom)` without expanding `~`. Setting `data_dir` to `"~/.clawteam"` creates a literal directory at `~/code/openclaw-aidaptiv/~/.clawteam`. The config uses the full absolute path to avoid this.
+ClawTeam's `get_data_dir()` uses `Path(custom)` without expanding `~`. Setting `data_dir` to `"~/.clawteam"` may create a literal `~` directory relative to the working directory. The config uses a full absolute path to avoid this.
 
 ### 4. -p flag handling in clawrunner entry point
 ClawTeam's subprocess adapter passes task prompts as `-p "task text"` for unknown agent commands (the `else` branch in `adapters.py`). The entry point strips the flag:
@@ -148,14 +148,14 @@ if args[0] == "-p" and len(args) > 1:
 
 ---
 
-## Why This Matters for AiDaptiv
+## Cloud vs Local Model Tradeoffs
 
 The demo has two modes, controlled by two env vars in `clawrunner.py`:
 
 | Mode | `CLAWRUNNER_BASE_URL` | `CLAWRUNNER_MODEL` | Result |
 |---|---|---|---|
 | Cloud (baseline) | `https://api.openai.com/v1` | `gpt-4o-mini` | Works perfectly |
-| Local (AiDaptiv target) | `http://localhost:11434/v1` | `qwen2.5:32b` | Requires AiDaptiv |
+| Local | `http://localhost:11434/v1` | `qwen2.5:32b` | Depends on available RAM |
 
 **What we tested on 16GB unified memory Mac:**
 
@@ -163,9 +163,9 @@ The demo has two modes, controlled by two env vars in `clawrunner.py`:
 - `gpt-oss` 20.9B MXFP4 (13GB) — follows tool calls, but consumes 81% of RAM. macOS starves other processes. Inference is ~2 min/turn. Seven concurrent agents = impractical.
 - `qwen2.5:32b` Q4_K_M (19GB) — **does not fit** on 16GB at all. This is the capability threshold that matters: 32B+ models reliably follow tool-call protocol; smaller ones don't.
 
-**The AiDaptiv gap:** A 32B+ model running locally would coordinate autonomously the way gpt-4o-mini does here — but privately, without cloud API costs or data leaving the machine. AiDaptiv's NVMe KV cache extension offloads KV cache from unified memory to SSD, enabling the 32B model to run on hardware that would otherwise be insufficient.
+**The local model gap:** A 32B+ model running locally would coordinate autonomously the way gpt-4o-mini does here — but privately, without cloud API costs or data leaving the machine. Hardware with sufficient RAM (or offload support) can run the 32B model at full quality.
 
-This demo establishes the baseline: the multi-agent workflow is proven end-to-end with a cloud model. The only remaining constraint is fitting the capable local model in RAM — which is exactly what AiDaptiv solves.
+This demo establishes the baseline: the multi-agent workflow is proven end-to-end with a cloud model. The only remaining constraint is fitting the capable local model in memory.
 
 ---
 
@@ -205,4 +205,4 @@ clawteam launch hedge-fund \
   --backend subprocess
 ```
 
-On hardware with AiDaptiv, Ollama offloads KV cache to NVMe, allowing the 32B model to run within 16GB unified memory at full quality.
+On hardware with sufficient RAM or offload support, Ollama can run the 32B model within 16GB unified memory at full quality.

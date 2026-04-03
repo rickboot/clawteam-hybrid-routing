@@ -1,6 +1,6 @@
-# AiDaptiv Demo — AI Hedge Fund
+# ClawTeam Hybrid — AI Hedge Fund
 
-A 7-agent autonomous AI team that analyzes stocks and produces buy/sell/hold decisions. Built to demonstrate how **Phison AiDaptiv** (NVMe-backed KV cache) enables large local LLMs to run multi-agent workflows that would otherwise require cloud AI.
+A 7-agent autonomous AI team that analyzes stocks and produces buy/sell/hold decisions. Built to demonstrate how large local LLMs can run multi-agent workflows that would otherwise require cloud AI.
 
 See [HOW_IT_WORKS.md](HOW_IT_WORKS.md) for full architecture details.
 
@@ -27,7 +27,7 @@ Sets `OPENAI_API_KEY` and other env vars. Must be run before starting the board 
 ### 2. Start the board server
 
 ```bash
-/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/rickallen/code/openclaw-aidaptiv/board_server.py &
+/opt/homebrew/opt/python@3.14/bin/python3.14 board_server.py &
 ```
 
 Then open [http://localhost:8080](http://localhost:8080).
@@ -76,7 +76,7 @@ tail -f /tmp/clawrunner-<team>-*.log
 
 ---
 
-## Switching to a Local Model (AiDaptiv)
+## Switching to a Local Model
 
 `clawrunner.py` speaks standard OpenAI protocol. Pointing it at Ollama requires only two env vars — no code changes:
 
@@ -85,4 +85,4 @@ export CLAWRUNNER_BASE_URL=http://localhost:11434/v1
 export CLAWRUNNER_MODEL=qwen2.5:14b
 ```
 
-With AiDaptiv, Ollama offloads KV cache to NVMe, allowing 32B+ models to run within 16GB unified memory — matching the quality of cloud models locally.
+This lets you run the full multi-agent workflow locally using any Ollama-compatible model.

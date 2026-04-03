@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-config_ui.py — Per-agent model configuration UI for the AiDaptiv hedge fund demo.
+config_ui.py — Per-agent model configuration UI for the ClawTeam hybrid hedge fund demo.
 
 Serves a web UI on http://localhost:7700 for assigning cloud or local models
 to each ClawTeam hedge fund agent.
@@ -74,7 +74,7 @@ HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AiDaptiv — Agent Model Config</title>
+<title>Agent Model Config</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
